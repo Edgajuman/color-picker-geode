@@ -8,7 +8,6 @@
 #include <atomic>
 #include <chrono>
 #include <optional>
-#include <string>
 #include <thread>
 
 namespace picker::win {
@@ -81,7 +80,7 @@ public:
     Cursor(Cursor const&)=delete;
     Cursor& operator=(Cursor const&)=delete;
     ~Cursor() { if (m_handle) DestroyCursor(m_handle); }
-    HCURSOR get() const { return m_handle?m_handle:LoadCursorW(nullptr,IDC_CROSS); }
+    HCURSOR get() const { return m_handle?m_handle:LoadCursor(nullptr,IDC_CROSS); }
 };
 
 class GamePick {
@@ -166,7 +165,7 @@ public:
     void reset() {
         if (m_window) {
             RemoveWindowSubclass(m_window,input,subId);
-            if (GetForegroundWindow()==m_window) SetCursor(LoadCursorW(nullptr,IDC_ARROW));
+            if (GetForegroundWindow()==m_window) SetCursor(LoadCursor(nullptr,IDC_ARROW));
         }
         if (m_cursorShown) ShowCursor(FALSE);
         m_window=nullptr; m_pressed=false; m_cursorShown=false;
@@ -184,7 +183,7 @@ class DesktopPick {
         bool armed=false,done=false;
         Clock::time_point started=Clock::now();
         Result outcome {State::Cancelled,{}};
-        std::wstring text;
+        wchar_t const* text=L"";
         DesktopPick* picker=nullptr;
 
         void changeHint(wchar_t const* value,POINT point) {
@@ -283,7 +282,7 @@ class DesktopPick {
                 DeleteObject(fill); DeleteObject(stroke);
                 SetBkMode(dc,TRANSPARENT); SetTextColor(dc,RGB(247,244,255));
                 auto prior=SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
-                if (own) DrawTextW(dc,own->text.c_str(),-1,&area,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_END_ELLIPSIS);
+                if (own) DrawTextW(dc,own->text,-1,&area,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_END_ELLIPSIS);
                 if (prior) SelectObject(dc,prior);
                 EndPaint(hwnd,&paint);
                 return 0;

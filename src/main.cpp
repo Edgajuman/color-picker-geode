@@ -1,8 +1,9 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/loader/GameEvent.hpp>
 #include <Geode/ui/Popup.hpp>
-#include <Geode/utils/clipboard.hpp>
+#include <Geode/utils/general.hpp>
 #include "EditorColor.hpp"
 #include "WindowsPick.hpp"
 #include <cstdio>
