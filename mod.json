@@ -1,0 +1,26 @@
+{
+  "geode": "6.1.0",
+  "gd": { "win": "2.2091" },
+  "id": "akiomae.color-picker",
+  "name": "Color Picker",
+  "version": "v1.0.0",
+  "developer": "Akiomae",
+  "description": "Pick a color from Geometry Dash or a Windows window, then apply it as a color channel or relative HSV.",
+  "links": {
+    "source": "https://github.com/Edgajuman/color-picker-geode"
+  },
+  "tags": ["editor", "utility", "interface"],
+  "settings": {
+    "open-picker": {
+      "name": "Open Color Picker",
+      "description": "Open the eyedropper tools in the editor or a game menu.",
+      "type": "keybind",
+      "default": "F7"
+    },
+    "editor-button": {
+      "name": "Show editor button",
+      "type": "bool",
+      "default": true
+    }
+  }
+}

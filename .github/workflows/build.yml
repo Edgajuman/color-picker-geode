@@ -1,0 +1,57 @@
+name: Build Color Picker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: color-picker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify RGB, HSV and unused channel selection
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/color.test.cpp -o "$RUNNER_TEMP/colors" && "$RUNNER_TEMP/colors"
+  windows:
+    name: Windows x64 · 2.2091 / Geode 6
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: geode-sdk/build-geode-mod-docker@2d9a2955ddce550536a8f17aab8900ab7e088926
+        with:
+          target: win
+          sdk: given
+          upload: true
+  windows-legacy:
+    name: Windows x64 · 2.2081 / Geode 5
+    needs: tests
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: node tools/prepare-target.cjs 2.2081
+      - uses: geode-sdk/build-geode-mod@dce36b35e1c3d9d8af92347760b12eba3caf4004
+        id: legacy
+        with:
+          target: Win64
+          sdk: given
+          cli: v4.0.2
+          bindings-ref: 6ff67eb08fcd8e48fa2594086a7319b3a1bef031
+          configure-args: -DSKIP_BUILDING_CODEGEN=OFF
+          use-lto: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: geode-build-win-gd-2.2081
+          path: ${{ steps.legacy.outputs.build-output }}/akiomae.color-picker.geode
+          if-no-files-found: error
