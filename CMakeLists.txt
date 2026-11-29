@@ -13,6 +13,6 @@ endif()
 
 add_library(ColorPicker SHARED src/main.cpp)
 target_compile_definitions(ColorPicker PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(ColorPicker PRIVATE opengl32 user32 gdi32 comctl32 dwmapi)
+target_link_libraries(ColorPicker opengl32 user32 gdi32 comctl32 dwmapi)
 add_subdirectory("$ENV{GEODE_SDK}" "${CMAKE_CURRENT_BINARY_DIR}/geode")
 setup_geode_mod(ColorPicker)
