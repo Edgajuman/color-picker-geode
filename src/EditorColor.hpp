@@ -2,6 +2,7 @@
 
 #include "ColorMath.hpp"
 #include <Geode/binding/ColorAction.hpp>
+#include <Geode/binding/ColorActionSprite.hpp>
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/EffectGameObject.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
@@ -78,6 +79,21 @@ inline int newChannel(LevelEditorLayer* layer) {
     }
     return freeChannel(used,layer->getNextColorChannel());
 }
+inline void installColor(GJEffectManager* manager,ColorAction* action,int id,RGB value) {
+    action->m_color=native(value);
+    action->m_currentOpacity=1.f;
+    manager->setColorAction(action,id);
+    if (action->m_colorSprite) manager->updateColorAction(action);
+    manager->calculateBaseActiveColors();
+}
+inline RGB channelColor(GJEffectManager* manager,GameObject* object,Part part,int id) {
+    if (id==1010) return {0,0,0};
+    if (id==1012 && part==Part::Detail) return rgb(object->getActiveColorForMode(id,false));
+    if (id>0 && id!=1011) {
+        if (auto channel=manager->getColorSprite(id)) return rgb(channel->m_copyColor);
+    }
+    return {255,255,255};
+}
 
 class ColorEdit {
     struct Change { Ref<GameObject> obj; ObjectColor before; ObjectColor after; };
@@ -126,11 +142,8 @@ public:
             auto definition=ColorAction::create(native(wanted),false,-1);
             auto current=live==saved ? definition : ColorAction::create(native(wanted),false,-1);
             if (!definition || !current) { result.failure="No se pudo crear el canal."; return result; }
-            definition->m_colorID=id;
-            current->m_colorID=id;
-            saved->setColorAction(definition,id);
-            if (live!=saved) live->setColorAction(current,id);
-            live->calculateBaseActiveColors();
+            installColor(saved,definition,id,wanted);
+            if (live!=saved) installColor(live,current,id,wanted);
             result.channel=id;
         }
         std::unordered_map<unsigned,Match> cached;
@@ -141,7 +154,7 @@ public:
                 sprite->m_colorID=result.channel;
                 sprite->m_hsv=native(Delta{});
             } else {
-                auto base=rgb(live->activeColorForIndex(sprite->getColorMode()));
+                auto base=channelColor(live,object,part,sprite->getColorMode());
                 auto [entry,fresh]=cached.try_emplace(base.packed());
                 if (fresh) entry->second=solve(base,wanted,[](RGB color,Delta transform) {
                     return rgb(GameToolbox::transformColor(native(color),native(transform)));

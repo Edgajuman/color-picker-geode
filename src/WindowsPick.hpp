@@ -320,8 +320,8 @@ class DesktopPick {
         bool restore=false;
         if (usable && !m_cancel) {
             m_mask=overlay.mask;
-            restore=ownedByGame(game) && !IsIconic(game) && ShowWindowAsync(game,SW_MINIMIZE);
             overlay.show();
+            restore=ownedByGame(game) && !IsIconic(game) && ShowWindowAsync(game,SW_MINIMIZE);
             POINT point {}; GetCursorPos(&point);
             overlay.changeHint(L"1 / 2  |  Elige una ventana.  Espacio: escritorio.  Esc: cancelar.",point);
             MSG event {};

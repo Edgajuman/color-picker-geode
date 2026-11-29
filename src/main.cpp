@@ -94,7 +94,7 @@ void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigne
     const auto quarter=std::numbers::pi_v<float>/2;
     for (unsigned corner=0;corner<4;++corner) for (unsigned step=0;step<5;++step) {
         auto angle=quarter*(float(corner)-1+step/4.f);
-        vertices[corner*5+step]={centers[corner].x+radius*std::cos(angle),centers[corner].y+radius*std::sin(angle)};
+        vertices[corner*5+step]=CCPoint{centers[corner].x+radius*std::cos(angle),centers[corner].y+radius*std::sin(angle)};
     }
     draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(fill),lineWidth,ink(line));
 }
