@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Color Picker",
-  "version": "v1.1.0",
+  "version": "v1.2.0",
   "developer": "Akiomae",
   "description": "Pick and save colors, inspect your selection and create optimized copies of pixel art.",
   "links": {

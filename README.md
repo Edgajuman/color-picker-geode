@@ -29,8 +29,10 @@ The selection viewport shows the editor sprites before and after applying a colo
 
 ## Optimize a copy
 
-Select a decorative drawing and open **Optimizar**. Enter a target reduction and compare **Original** and **Resultado**. The percentage is a goal, not a promise: the planner only merges compatible, adjoining rectangular pixel tiles (the stock Pixel sizes) into larger rectangles. It preserves channels, HSV, layering, outlines that aren't eligible, and empty areas. Overlapping, transparent, rotated or grouped pieces are not merged. Small details are copied as-is. Deselect gameplay objects and triggers to make a decorative copy.
+Select a structure and open **Optimizar**. Enter a reduction target and compare **Original** and **Resultado**. The optimizer inspects the selected sprites, rather than requiring a list of Pixel IDs. **Modo fiel** can merge matching filled rectangles, remove exact opaque duplicates, and drop a filled round piece fully covered by another compatible piece. A protected object, an active group, differently colored pieces or a potential draw-order change can prevent a merge.
 
-Click **Crear copia** to place and select a copy to the right; the original stays in place. You can undo the insertion with the editor's normal **Ctrl+Z**. Imported texture packs that replace stock pixel tiles are not covered by the geometry guarantees.
+**Modo ajuste visual** can additionally combine overlapping decorative shapes with a closely matching sampled silhouette. It is approximate and never used for collision. A solid block keeps its native object type; rectangular solids are merged only when their visible and collision rectangles coincide. Other gameplay objects are copied without reshaping, and triggers are omitted with a notice.
+
+The percentage is a goal, not a guarantee. If no reduction is possible, **Copiar sin cambios** makes a regular copy. **Crear copia optimizada** places and selects the proposed result to the right; the original stays in place. Undo the insertion with **Ctrl+Z**.
 
 The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.

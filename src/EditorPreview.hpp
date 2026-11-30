@@ -2,6 +2,7 @@
 
 #include "EditorColor.hpp"
 #include "RectOptimizer.hpp"
+#include <Geode/binding/ObjectToolbox.hpp>
 #include <cmath>
 #include <vector>
 
@@ -75,7 +76,26 @@ inline CCNode* clone(Item const& item,GJEffectManager* effects) {
     auto object=item.object;
     if (!object) return nullptr;
     auto sprite=cloneSprite(object);
-    if (!sprite) return nullptr;
+    if (!sprite) {
+        auto toolbox=ObjectToolbox::sharedState();
+        auto name=toolbox?toolbox->intKeyToFrame(object->m_objectID):nullptr;
+        auto frame=name && *name?CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(name):nullptr;
+        if (frame) {
+            sprite=CCSprite::createWithSpriteFrame(frame);
+            if (sprite) copyLocalTransform(sprite,object);
+        }
+    }
+    if (!sprite) {
+        auto box=object->boundingBox();
+        auto point=object->getPosition();
+        float w=std::max(6.f,box.size.width), h=std::max(6.f,box.size.height);
+        auto node=CCDrawNode::create();
+        node->setContentSize({w,h});
+        node->setPosition({point.x-w/2,point.y-h/2});
+        CCPoint corners[] {{0,0},{w,0},{w,h},{0,h}};
+        node->drawPolygon(corners,4,ccc4f(.52f,.41f,.67f,.3f),.6f,ccc4f(.75f,.64f,.92f,.8f));
+        return node;
+    }
     auto main=tint(object,effects,editor::Part::Base,object->isTrigger()?object->getColor():ccc3(255,255,255));
     auto detail=tint(object,effects,editor::Part::Detail,main);
     sprite->setColor(main);
@@ -133,6 +153,42 @@ inline auto renderOrder(Item const& item) {
     return std::pair{layer==0?int(object->m_defaultZLayer):layer,object->m_zOrder?object->m_zOrder:object->m_defaultZOrder};
 }
 
+class ScissorFrame final : public CCNode {
+public:
+    static ScissorFrame* create(CCSize size) {
+        auto node=new ScissorFrame;
+        if (!node->init()) { delete node; return nullptr; }
+        node->setContentSize(size);
+        node->autorelease();
+        return node;
+    }
+    void visit() override {
+        if (!isVisible()) return;
+        auto view=CCDirector::sharedDirector()->getOpenGLView();
+        if (!view) { CCNode::visit(); return; }
+        auto size=getContentSize();
+        auto min=convertToWorldSpace({0,0});
+        auto max=convertToWorldSpace({size.width,size.height});
+        if (max.x<=min.x || max.y<=min.y) return;
+        GLint old[4] {};
+        auto active=glIsEnabled(GL_SCISSOR_TEST);
+        glGetIntegerv(GL_SCISSOR_BOX,old);
+        glEnable(GL_SCISSOR_TEST);
+        view->setScissorInPoints(min.x,min.y,max.x-min.x,max.y-min.y);
+        if (active) {
+            GLint now[4] {};
+            glGetIntegerv(GL_SCISSOR_BOX,now);
+            auto x=std::max(old[0],now[0]),y=std::max(old[1],now[1]);
+            auto right=std::min(old[0]+old[2],now[0]+now[2]);
+            auto top=std::min(old[1]+old[3],now[1]+now[3]);
+            glScissor(x,y,std::max(0,right-x),std::max(0,top-y));
+        }
+        CCNode::visit();
+        glScissor(old[0],old[1],old[2],old[3]);
+        if (!active) glDisable(GL_SCISSOR_TEST);
+    }
+};
+
 class Viewport final : public CCLayer {
     CCNode* m_content=nullptr;
     CCPoint m_center {0,0},m_pan {0,0},m_last {0,0};
@@ -147,11 +203,8 @@ class Viewport final : public CCLayer {
         setTouchMode(kCCTouchesOneByOne);
         setTouchPriority(-525);
         setTouchEnabled(true);
-        auto stencil=CCDrawNode::create();
-        CCPoint points[] {{0,0},{size.width,0},{size.width,size.height},{0,size.height}};
-        stencil->drawPolygon(points,4,ccc4f(1,1,1,1),0,ccc4f(0,0,0,0));
-        auto scissor=CCClippingNode::create(stencil);
-        scissor->setAlphaThreshold(.05f);
+        auto scissor=ScissorFrame::create(size);
+        if (!scissor) return false;
         addChild(scissor);
         auto grid=CCDrawNode::create();
         auto color=ccc4f(.67f,.58f,.81f,.125f);

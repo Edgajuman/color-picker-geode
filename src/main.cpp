@@ -297,16 +297,16 @@ public:
 
 class OptimizePanel final : public ChildPopup {
     static constexpr float Width=512,Height=296;
-    static constexpr unsigned PreviewLimit=384;
+    static constexpr unsigned PreviewLimit=720;
     std::optional<picker::editor::Draft> m_draft;
     picker::opt::Plan m_plan;
     picker::preview::Viewport* m_view=nullptr;
     CCLabelTTF *m_counts=nullptr,*m_ratio=nullptr,*m_hint=nullptr,*m_zoom=nullptr;
     TextInput* m_input=nullptr;
     Slider* m_slider=nullptr;
-    Chip m_original,m_result,m_create;
+    Chip m_original,m_result,m_create,m_visualMode;
     unsigned m_target=50;
-    bool m_showResult=true,m_created=false;
+    bool m_showResult=true,m_created=false,m_visual=false;
     std::function<void()> m_onCopied;
 
     void renderView(bool fit=false) {
@@ -315,25 +315,33 @@ class OptimizePanel final : public ChildPopup {
         auto items=proposal ? m_draft->previewFor(m_plan,PreviewLimit) : picker::preview::selected(layer,PreviewLimit);
         auto shown=m_view->show(std::move(items),layer?layer->m_effectManager:nullptr,fit);
         auto total=proposal ? m_plan.pieces.size() : m_created ? m_plan.pieces.size() : m_draft->selectionCount;
-        if (shown<total && !m_created && m_draft->error.empty())
-            bounded(m_hint,fmt::format("Vista parcial: {} de {}. La copia usa todos.",shown,total),476);
+        if (shown<total && total>PreviewLimit)
+            m_ratio->setString(fmt::format("{} menos  /  Vista parcial",m_plan.removed).c_str());
         m_zoom->setString(fmt::format("{}%",m_view->level()).c_str());
         paint(m_original,!m_showResult?0x493268:skin::button,skin::bright,!m_showResult);
         paint(m_result,m_showResult?0x493268:skin::button,skin::bright,m_showResult);
     }
     void recalculate(bool fit=false) {
-        m_plan=m_draft->plan(m_target);
+        m_plan=m_draft->plan(m_target,m_visual);
         auto count=m_draft->selectionCount;
         bool valid=m_draft->error.empty();
-        auto pct=count ? 100.*m_plan.removed/count : 0.;
+        auto analyzed=count-m_draft->omitted;
+        auto pct=analyzed ? 100.*m_plan.removed/analyzed : 0.;
         m_counts->setString(fmt::format("{}  >  {}",count,valid?std::to_string(m_plan.pieces.size()):"--").c_str());
         m_ratio->setString(fmt::format("{} menos  /  {:.1f}%",m_plan.removed,pct).c_str());
-        bounded(m_hint,!valid?m_draft->error:!m_target?"Sube la meta para combinar piezas."
-            :!m_plan.removed?"No hay piezas compatibles contiguas para esa meta."
-            :fmt::format("{} piezas compatibles. Las no fusionadas se copian intactas.",m_draft->eligible),476);
-        bool available=valid && m_plan.removed>0 && !m_created;
+        auto hint=!valid?m_draft->error:!m_target?"Meta 0%: no se fusionaran objetos."
+            :m_plan.visualMerges?fmt::format("{} ajuste(s) aproximado(s), solo de decoracion.",m_plan.visualMerges)
+            :m_plan.removed?fmt::format("{} candidatas. Se conservan tipos, colores y hitboxes compatibles.",m_draft->eligible)
+            :m_draft->eligible?"No hay una fusion para esta meta y modo. Puedes copiar sin fusionar."
+                :"Las piezas no se pueden fusionar sin cambiar su dibujo o comportamiento.";
+        if (valid && m_draft->omitted) hint+=fmt::format(" Se omiten {} triggers.",m_draft->omitted);
+        bounded(m_hint,hint,476);
+        bool available=valid && !m_plan.pieces.empty() && !m_created;
         m_create.item->setEnabled(available);
         paint(m_create,available?skin::lavender:skin::button,available?skin::surface:skin::dim);
+        m_create.text->setString(m_plan.removed?"Crear copia optimizada":m_draft->omitted?"Copiar sin triggers":"Copiar sin cambios");
+        paint(m_visualMode,m_visual?0x493268:skin::button,skin::bright,m_visual);
+        m_visualMode.text->setString(m_visual?"Modo: ajuste visual":"Modo: fiel");
         renderView(fit);
     }
     void onSlider(CCObject*) {
@@ -357,8 +365,14 @@ class OptimizePanel final : public ChildPopup {
     void onPlus(CCObject*) { m_view->zoom(1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
     void onMinus(CCObject*) { m_view->zoom(1.f/1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
     void onFit(CCObject*) { m_view->resetZoom(); m_zoom->setString("100%"); }
+    void onVisual(CCObject*) {
+        if (m_created) return;
+        m_visual=!m_visual;
+        m_showResult=m_draft->error.empty();
+        recalculate();
+    }
     void onCreate(CCObject*) {
-        if (m_created || !m_plan.removed) return;
+        if (m_created || m_plan.pieces.empty()) return;
         auto result=m_draft->createCopy(m_plan);
         if (!result) {
             bounded(m_hint,"No se pudo crear. Cierra el panel y vuelve a seleccionar el dibujo.",476);
@@ -370,6 +384,7 @@ class OptimizePanel final : public ChildPopup {
         m_slider->disableSlider();
         m_original.item->setEnabled(false);
         m_result.item->setEnabled(false);
+        m_visualMode.item->setEnabled(false);
         paint(m_create,skin::panel,skin::mint);
         m_create.text->setString("Copia creada");
         Mod::get()->setSavedValue<int64_t>("optimization-target",static_cast<int64_t>(m_target));
@@ -389,7 +404,7 @@ class OptimizePanel final : public ChildPopup {
         skin::round(m_background,220,51,280,184,9,0x181425,skin::border,.45f);
         skin::round(m_background,12,11,488,31,8,skin::panel,skin::border,.45f);
         label("Optimizar dibujo",24,268,17.f,skin::bright,true);
-        label("FUSION SEGURA  /  EL ORIGINAL SE CONSERVA",25,253,7.7f,skin::mint,true);
+        label("EL ORIGINAL SE CONSERVA  /  LA COPIA USA TUS OBJETOS",25,253,7.7f,skin::mint,true);
         chip("x",480,263,24,23,menu_selector(OptimizePanel::closeTap));
         label("META DE REDUCCION",25,218,8.2f,skin::dim,true);
         label("%",185,191,9.5f,skin::bright);
@@ -407,9 +422,10 @@ class OptimizePanel final : public ChildPopup {
         m_slider->setValue(float(m_target)/100.f);
         m_slider->setLiveDragging(false);
         m_mainLayer->addChild(m_slider,1);
-        label("OBJETOS ANTES Y DESPUES",25,139,7.8f,skin::dim,true);
-        m_counts=label("",25,115,19.f,skin::bright,true);
-        m_ratio=label("",25,97,9.5f,skin::mint,true);
+        m_visualMode=chip("",111,139,167,21,menu_selector(OptimizePanel::onVisual));
+        label("OBJETOS ANTES Y DESPUES",25,119,7.8f,skin::dim,true);
+        m_counts=label("",25,103,18.f,skin::bright,true);
+        m_ratio=label("",25,88,8.f,skin::mint,true);
         m_create=chip("Crear copia",111,70,167,24,menu_selector(OptimizePanel::onCreate));
         m_original=chip("Original",271,220,83,20,menu_selector(OptimizePanel::onOriginal));
         m_result=chip("Resultado",363,220,89,20,menu_selector(OptimizePanel::onResult));
@@ -439,7 +455,7 @@ public:
 
 class PickerPanel final : public StudioPopup {
     static constexpr float Width=532,Height=300;
-    static constexpr unsigned PreviewLimit=384;
+    static constexpr unsigned PreviewLimit=720;
     enum class Capture { None, Game, Desktop };
     static inline PickerPanel* s_open=nullptr;
     Capture m_capture=Capture::None;
@@ -577,7 +593,7 @@ class PickerPanel final : public StudioPopup {
             if (s_open!=this) return;
             refresh();
             updatePreview(true);
-            status("El editor selecciono la copia optimizada.",skin::mint);
+            status("El editor selecciono la nueva copia.",skin::mint);
         },[this] { if (s_open==this) hidePreview(false); })) hidePreview(true);
     }
     void onPlus(CCObject*) { m_view->zoom(1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }

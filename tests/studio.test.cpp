@@ -61,5 +61,52 @@ int main() {
     auto fitsNative=shrink(equalStyleDifferentNativeSizes,100);
     assert(fitsNative.removed==1 && fitsNative.pieces.front().source==1);
     assert(shrink({tile(0,0,0,6),tile(1,6,0,1)},100).removed==0);
-    assert(!coordinate(1.0003).has_value() && coordinate(8.5).has_value());
+    assert(coordinate(1.0003).has_value() && coordinate(8.5).has_value() && !coordinate(3000000).has_value());
+
+    auto circle=[] {
+        Silhouette mask;
+        mask.simpleInk=true;
+        mask.diskCore=.88;
+        mask.diskOuter=1.05;
+        for (unsigned y=0;y<Silhouette::resolution;++y) for (unsigned x=0;x<Silhouette::resolution;++x) {
+            auto a=2*(x+.5)/Silhouette::resolution-1,b=2*(y+.5)/Silhouette::resolution-1;
+            if (a*a+b*b<=1.) mask.rows[y]|=1u<<x;
+        }
+        return mask;
+    }();
+    auto large=tile(0,0,0,30,30,1,30),inner=tile(1,10,10,10,10,1,30);
+    large.shape=inner.shape=&circle;
+    auto concentric=shrink({large,inner},100);
+    assert(concentric.removed==1 && concentric.pieces.front().source==large.source);
+    auto near=large;
+    near.source=near.order=1;
+    near.rect.left+=4; near.rect.right+=4;
+    assert(shrink({large,near},100).removed==0);
+    auto blend=shrink({large,near},100,true);
+    assert(blend.removed==1 && blend.visualMerges==1);
+    auto far=large;
+    far.source=far.order=1;
+    far.rect.left+=28*static_cast<Coord>(precision); far.rect.right+=28*static_cast<Coord>(precision);
+    assert(shrink({large,far},100,true).removed==0);
+    large.hitbox=near.hitbox=true;
+    assert(shrink({large,near},100,true).removed==0);
+
+    auto solidA=tile(0,0,0),solidB=tile(1,1,0);
+    solidA.hitbox=solidB.hitbox=true;
+    auto solid=shrink({solidA,solidB},100,true);
+    assert(solid.removed==1 && solid.pieces.front().hitbox && solid.visualMerges==0);
+    solidB.hitbox=false;
+    assert(shrink({solidA,solidB},100).removed==0);
+    auto duplicate1=tile(0,0,0,1,1,0),duplicate2=tile(1,0,0,1,1,0);
+    duplicate1.duplicate=duplicate2.duplicate=27;
+    auto deduplicated=shrink({duplicate1,duplicate2},100);
+    assert(deduplicated.removed==1 && deduplicated.pieces.front().source==1 && !deduplicated.pieces.front().merged);
+    auto upper=tile(2,0,0,2,1,2);
+    upper.depth=20;
+    std::vector<Piece> layers{tile(0,0,0),tile(1,1,0),upper};
+    guardDrawOrder(layers);
+    assert(shrink(layers,100).removed==1);
+    layers[2].depth=0;
+    guardDrawOrder(layers);
+    assert(shrink(layers,100).removed==0);
 }
