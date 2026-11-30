@@ -223,7 +223,8 @@ public:
             if (serialized.empty()) return 0;
             data+=serialized;
         }
-        auto pasted=layer->m_editorUI->pasteObjects(gd::string(data.c_str()),false,false);
+        using NativeString=decltype(std::declval<GameObject*>()->getSaveString(layer));
+        auto pasted=layer->m_editorUI->pasteObjects(NativeString(data.c_str()),false,false);
         return pasted?pasted->count():0;
     }
 };

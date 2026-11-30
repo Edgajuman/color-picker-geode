@@ -31,7 +31,9 @@ inline void copyLocalTransform(CCNode* out,CCNode* from) {
 }
 inline CCSprite* cloneSprite(CCSprite* source) {
     if (!source || !source->getTexture()) return nullptr;
-    auto sprite=CCSprite::createWithSpriteFrame(source->displayFrame());
+    auto frame=source->displayFrame();
+    if (!frame) return nullptr;
+    auto sprite=CCSprite::createWithSpriteFrame(frame);
     if (!sprite) return nullptr;
     copyLocalTransform(sprite,source);
     sprite->setFlipX(source->isFlipX());
@@ -46,12 +48,13 @@ inline void cloneChildren(CCNode* target,CCNode* source,GameObject* root,ccColor
     if (!children || !depth) return;
     for (unsigned i=0;i<children->count() && left>0;++i) {
         auto native=static_cast<CCNode*>(children->objectAtIndex(i));
-        if (!native || !native->isVisible() || native==root->m_glowSprite) continue;
+        if (!native || !native->isVisible()) continue;
         auto original=typeinfo_cast<CCSprite*>(native);
         auto duplicate=cloneSprite(original);
         if (duplicate) {
             --left;
             if (original==root->m_colorSprite) duplicate->setColor(detail);
+            if (original==root->m_glowSprite) duplicate->setColor(main);
             target->addChild(duplicate,native->getZOrder());
             cloneChildren(duplicate,original,root,main,detail,depth-1,left);
         } else if (native->getChildrenCount()) {
@@ -90,6 +93,17 @@ inline CCNode* clone(Item const& item,GJEffectManager* effects) {
             accent->setScale(1);
             accent->setColor(detail);
             sprite->addChild(accent);
+        }
+    }
+    if (object->m_glowSprite && object->m_glowSprite->getParent() &&
+        object->m_glowSprite->getParent()!=object && object->m_glowSprite->isVisible()) {
+        if (auto glow=cloneSprite(object->m_glowSprite)) {
+            auto s=sprite->getContentSize();
+            glow->setPosition({s.width/2,s.height/2});
+            glow->setRotation(0);
+            glow->setScale(1);
+            glow->setColor(main);
+            sprite->addChild(glow,-1);
         }
     }
     if (item.overrideBounds) {
@@ -134,7 +148,7 @@ class Viewport final : public CCLayer {
         setTouchPriority(-525);
         setTouchEnabled(true);
         auto stencil=CCDrawNode::create();
-        const CCPoint points[] {{0,0},{size.width,0},{size.width,size.height},{0,size.height}};
+        CCPoint points[] {{0,0},{size.width,0},{size.width,size.height},{0,size.height}};
         stencil->drawPolygon(points,4,ccc4f(1,1,1,1),0,ccc4f(0,0,0,0));
         auto scissor=CCClippingNode::create(stencil);
         scissor->setAlphaThreshold(.05f);

@@ -185,10 +185,13 @@ protected:
 class ChildPopup : public StudioPopup {
     static inline ChildPopup* s_active=nullptr;
 protected:
+    std::function<void()> m_return;
     void activate() { s_active=this; show(); }
     void onExit() override {
+        auto active=s_active==this;
         if (s_active==this) s_active=nullptr;
         Popup::onExit();
+        if (active && m_return) m_return();
     }
 public:
     static bool closeIfOpen() {
@@ -281,12 +284,14 @@ class LibraryPanel final : public ChildPopup {
         return true;
     }
 public:
-    static void open(std::function<void(RGB)> picked) {
+    static bool open(std::function<void(RGB)> picked,std::function<void()> returned) {
         auto panel=new LibraryPanel;
-        if (!panel->init(std::move(picked))) { delete panel; return; }
+        if (!panel->init(std::move(picked))) { delete panel; return false; }
         panel->autorelease();
         panel->setID("akiomae.color-picker/library");
+        panel->m_return=std::move(returned);
         panel->activate();
+        return true;
     }
 };
 
@@ -333,8 +338,8 @@ class OptimizePanel final : public ChildPopup {
     }
     void onSlider(CCObject*) {
         if (m_created) return;
-        m_target=static_cast<unsigned>(std::lround(m_slider->getValue()*100.f));
-        m_input->setString(std::to_string(m_target));
+        m_target=static_cast<unsigned>(std::lround(std::clamp(m_slider->getValue(),0.f,1.f)*100.f));
+        m_input->setString(std::to_string(m_target).c_str());
         recalculate();
     }
     void onInput(std::string const& value) {
@@ -343,7 +348,7 @@ class OptimizePanel final : public ChildPopup {
         auto parsed=std::from_chars(value.data(),value.data()+value.size(),target);
         if (parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size()) return;
         m_target=std::min(target,100u);
-        if (target!=m_target) m_input->setString(std::to_string(m_target));
+        if (target!=m_target) m_input->setString(std::to_string(m_target).c_str());
         m_slider->setValue(float(m_target)/100.f);
         recalculate();
     }
@@ -377,6 +382,7 @@ class OptimizePanel final : public ChildPopup {
         if (!prepare(Width,Height)) return false;
         m_onCopied=std::move(copied);
         m_draft.emplace(picker::preview::editorLayer());
+        m_showResult=m_draft->error.empty();
         m_target=static_cast<unsigned>(std::clamp<int64_t>(Mod::get()->getSavedValue<int64_t>("optimization-target",50),0,100));
         skin::round(m_background,12,242,488,42,9,skin::panel,skin::border,.45f);
         skin::round(m_background,12,51,200,184,9,skin::panel,skin::border,.45f);
@@ -387,12 +393,12 @@ class OptimizePanel final : public ChildPopup {
         chip("x",480,263,24,23,menu_selector(OptimizePanel::closeTap));
         label("META DE REDUCCION",25,218,8.2f,skin::dim,true);
         label("%",185,191,9.5f,skin::bright);
-        m_input=TextInput::create(CCSize{43,22},"50","chatFont.fnt");
+        m_input=TextInput::create(43.f,"50","chatFont.fnt");
         if (!m_input) return false;
         m_input->setPosition({151,191});
         m_input->setFilter("0123456789");
         m_input->setMaxCharCount(3);
-        m_input->setString(std::to_string(m_target));
+        m_input->setString(std::to_string(m_target).c_str());
         m_input->setCallback([this](std::string const& value){onInput(value);});
         m_mainLayer->addChild(m_input,1);
         m_slider=Slider::create(this,menu_selector(OptimizePanel::onSlider),.8f);
@@ -420,12 +426,14 @@ class OptimizePanel final : public ChildPopup {
         return true;
     }
 public:
-    static void open(std::function<void()> onCopied) {
+    static bool open(std::function<void()> onCopied,std::function<void()> returned) {
         auto panel=new OptimizePanel;
-        if (!panel->init(std::move(onCopied))) { delete panel; return; }
+        if (!panel->init(std::move(onCopied))) { delete panel; return false; }
         panel->autorelease();
         panel->setID("akiomae.color-picker/optimizer");
+        panel->m_return=std::move(returned);
         panel->activate();
+        return true;
     }
 };
 
@@ -551,22 +559,26 @@ class PickerPanel final : public StudioPopup {
     }
     void onPin(CCObject*) { flag(picker::palette::Flag::Pin); }
     void onFavorite(CCObject*) { flag(picker::palette::Flag::Favorite); }
+    void hidePreview(bool hide) {
+        m_view->setVisible(!hide);
+        m_view->setTouchEnabled(!hide);
+    }
     void onLibrary(CCObject*) {
-        LibraryPanel::open([this](RGB color) {
+        if (LibraryPanel::open([this](RGB color) {
             if (s_open!=this) return;
             m_sample=color;
             Mod::get()->setSavedValue<int64_t>("last-rgb",static_cast<int64_t>(color.packed()));
             status("Muestra recuperada de la biblioteca.",skin::mint);
             refresh();
-        });
+        },[this] { if (s_open==this) hidePreview(false); })) hidePreview(true);
     }
     void onOptimize(CCObject*) {
-        OptimizePanel::open([this] {
+        if (OptimizePanel::open([this] {
             if (s_open!=this) return;
             refresh();
             updatePreview(true);
             status("El editor selecciono la copia optimizada.",skin::mint);
-        });
+        },[this] { if (s_open==this) hidePreview(false); })) hidePreview(true);
     }
     void onPlus(CCObject*) { m_view->zoom(1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
     void onMinus(CCObject*) { m_view->zoom(1.f/1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
