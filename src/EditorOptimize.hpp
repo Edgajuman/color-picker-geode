@@ -50,7 +50,7 @@ public:
                 if (number(key)!=0.) return {};
                 break;
             case 20: case 21: case 22: case 24: case 25: case 41: case 42: case 43: case 44:
-            case 57: case 64: case 67: case 93: case 103: case 1280:
+            case 57: case 64: case 67: case 93: case 103:
                 signature+=std::to_string(key)+','+value+',';
                 break;
             default: return {};

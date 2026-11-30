@@ -55,7 +55,8 @@ public:
     bool toggle(RGB color,Flag flag) {
         auto it=find(color);
         if (it==m_entries.end()) { record(color,Source::Unknown); it=m_entries.begin(); }
-        if (!it->flags && std::count_if(m_entries.begin(),m_entries.end(),[](Entry const& a){return a.flags!=0;})>=storedLimit)
+        if (!it->flags && static_cast<std::size_t>(std::count_if(m_entries.begin(),m_entries.end(),
+            [](Entry const& a){return a.flags!=0;}))>=storedLimit)
             return false;
         it->flags^=static_cast<unsigned>(flag);
         prune();
