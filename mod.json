@@ -3,9 +3,9 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Color Picker",
-  "version": "v1.0.0",
+  "version": "v1.1.0",
   "developer": "Akiomae",
-  "description": "Pick a color from Geometry Dash or a Windows window, then apply it as a color channel or relative HSV.",
+  "description": "Pick and save colors, inspect your selection and create optimized copies of pixel art.",
   "links": {
     "source": "https://github.com/Edgajuman/color-picker-geode"
   },

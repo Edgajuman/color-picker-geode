@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Verify RGB, HSV and unused channel selection
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/color.test.cpp -o "$RUNNER_TEMP/colors" && "$RUNNER_TEMP/colors"
+      - name: Verify saved colors and geometry-preserving optimization
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/studio.test.cpp -o "$RUNNER_TEMP/studio" && "$RUNNER_TEMP/studio"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests

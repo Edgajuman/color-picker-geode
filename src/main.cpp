@@ -2,11 +2,15 @@
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/loader/GameEvent.hpp>
+#include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
+#include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/general.hpp>
-#include "EditorColor.hpp"
+#include "EditorOptimize.hpp"
+#include "Palette.hpp"
 #include "WindowsPick.hpp"
 #include <cstdio>
+#include <functional>
 #include <numbers>
 #include <string>
 
@@ -22,6 +26,16 @@ using picker::win::Result;
 picker::win::GamePick& gamePick() { static auto* value=new picker::win::GamePick; return *value; }
 picker::win::DesktopPick& desktopPick() { static auto* value=new picker::win::DesktopPick; return *value; }
 picker::editor::ColorEdit& colorEdit() { static picker::editor::ColorEdit value; return value; }
+picker::palette::Catalog& colors() {
+    static auto catalog=picker::palette::Catalog::load(Mod::get()->getSavedValue<std::string>("color-catalog-v1",""));
+    return catalog;
+}
+void saveCatalog() { Mod::get()->setSavedValue<std::string>("color-catalog-v1",colors().save()); }
+std::string hexColor(RGB color) {
+    char value[8];
+    std::snprintf(value,sizeof(value),"#%06X",color.packed());
+    return value;
+}
 
 template<class T>
 T glExtension(char const* name) {
@@ -115,34 +129,27 @@ CCLabelTTF* label(CCNode* parent,char const* words,float x,float y,float size,un
 }
 }
 
-class PickerPanel final : public Popup {
-    static constexpr float Width=410,Height=258;
-    enum class Capture { None, Game, Desktop };
+class StudioPopup : public Popup {
+protected:
     struct Chip {
         CCMenuItemSpriteExtra* item=nullptr;
         CCDrawNode* draw=nullptr;
         CCLabelTTF* text=nullptr;
         float w=0,h=0;
     };
-    static inline PickerPanel* s_open=nullptr;
-    Capture m_capture=Capture::None;
-    Mode m_mode=Mode::Channel;
-    Part m_part=Part::Base;
-    std::optional<RGB> m_sample;
-    CCDrawNode* m_swatch=nullptr;
-    CCLabelTTF *m_hex=nullptr,*m_rgb=nullptr,*m_description=nullptr,*m_summary=nullptr,*m_status=nullptr;
-    Chip m_channel,m_hsv,m_base,m_detail,m_apply,m_undo,m_copy;
-
-    static LevelEditorLayer* currentEditor() {
-        auto editor=LevelEditorLayer::get();
-        auto ui=EditorUI::get();
-        return editor && ui && editor->m_editorUI==ui && editor->m_playbackMode!=PlaybackMode::Playing ? editor : nullptr;
-    }
-    std::string hex() const {
-        if (!m_sample) return "#------";
-        char value[8];
-        std::snprintf(value,sizeof(value),"#%06X",m_sample->packed());
-        return value;
+    CCDrawNode* m_background=nullptr;
+    bool prepare(float width,float height) {
+        if (!Popup::init(width,height)) return false;
+        auto view=CCDirector::sharedDirector()->getWinSize();
+        m_mainLayer->setScale(std::min({1.14f,(view.width-14)/width,(view.height-14)/height}));
+        m_bgSprite->setVisible(false);
+        m_closeBtn->setVisible(false);
+        m_buttonMenu->setAnchorPoint({0,0});
+        m_buttonMenu->setPosition({0,0});
+        m_background=CCDrawNode::create();
+        m_mainLayer->addChild(m_background,-3);
+        skin::round(m_background,0,0,width,height,14,skin::surface,skin::border);
+        return true;
     }
     static void paint(Chip const& chip,unsigned background,unsigned foreground,bool outline=false) {
         chip.draw->clear();
@@ -163,9 +170,296 @@ class PickerPanel final : public Popup {
         if (accent) skin::eyedropper(draw,16,h/2,1.f,accent);
         return result;
     }
+    CCLabelTTF* label(char const* title,float x,float y,float size,unsigned color=skin::dim,bool left=false) {
+        return skin::label(m_mainLayer,title,x,y,size,color,left);
+    }
+    static void bounded(CCLabelTTF* label,std::string const& text,float width) {
+        label->setScale(1.f);
+        label->setString(text.c_str());
+        float used=label->getContentSize().width;
+        if (used>width) label->setScale(width/used);
+    }
+    void closeTap(CCObject* sender) { onClose(sender); }
+};
+
+class ChildPopup : public StudioPopup {
+    static inline ChildPopup* s_active=nullptr;
+protected:
+    void activate() { s_active=this; show(); }
+    void onExit() override {
+        if (s_active==this) s_active=nullptr;
+        Popup::onExit();
+    }
+public:
+    static bool closeIfOpen() {
+        if (!s_active) return false;
+        s_active->onClose(nullptr);
+        return true;
+    }
+};
+
+class LibraryPanel final : public ChildPopup {
+    static constexpr unsigned Page=15;
+    static constexpr float Width=432,Height=262;
+    using Filter=picker::palette::View;
+    using Flag=picker::palette::Flag;
+    struct Cell { Chip chip; CCLabelTTF* flags=nullptr; };
+    std::array<Cell,Page> m_cells;
+    std::vector<picker::palette::Entry> m_list;
+    Filter m_filter=Filter::Recent;
+    unsigned m_page=0;
+    Chip m_recent,m_pinned,m_favorites,m_previous,m_next;
+    CCLabelTTF *m_count=nullptr,*m_empty=nullptr,*m_pageLabel=nullptr;
+    std::function<void(RGB)> m_picked;
+
+    void render() {
+        m_list=colors().entries(m_filter);
+        unsigned pages=std::max(1u,static_cast<unsigned>((m_list.size()+Page-1)/Page));
+        m_page=std::min(m_page,pages-1);
+        m_count->setString(fmt::format("{} colores",m_list.size()).c_str());
+        m_pageLabel->setString(fmt::format("{} / {}",m_page+1,pages).c_str());
+        m_empty->setVisible(m_list.empty());
+        m_previous.item->setEnabled(m_page>0);
+        m_next.item->setEnabled(m_page+1<pages);
+        paint(m_recent,m_filter==Filter::Recent?0x493268:skin::button,skin::bright,m_filter==Filter::Recent);
+        paint(m_pinned,m_filter==Filter::Pinned?0x493268:skin::button,skin::bright,m_filter==Filter::Pinned);
+        paint(m_favorites,m_filter==Filter::Favorites?0x493268:skin::button,skin::bright,m_filter==Filter::Favorites);
+        for (unsigned i=0;i<Page;++i) {
+            auto& cell=m_cells[i];
+            auto at=m_page*Page+i;
+            bool present=at<m_list.size();
+            cell.chip.item->setVisible(present);
+            cell.chip.item->setEnabled(present);
+            if (!present) continue;
+            auto const& entry=m_list[at];
+            paint(cell.chip,skin::panel,skin::bright);
+            skin::round(cell.chip.draw,5,8,18,24,4,entry.color.packed(),skin::dim,.45f);
+            cell.chip.text->setString(hexColor(entry.color).c_str());
+            cell.flags->setString(entry.has(Flag::Pin) && entry.has(Flag::Favorite)?"PIN + FAV":
+                entry.has(Flag::Pin)?"FIJADO":entry.has(Flag::Favorite)?"FAVORITO":
+                entry.source==picker::palette::Source::Game?"JUEGO":entry.source==picker::palette::Source::Windows?"WINDOWS":"MUESTRA");
+        }
+    }
+    void onRecent(CCObject*) { m_filter=Filter::Recent; m_page=0; render(); }
+    void onPinned(CCObject*) { m_filter=Filter::Pinned; m_page=0; render(); }
+    void onFavorites(CCObject*) { m_filter=Filter::Favorites; m_page=0; render(); }
+    void onPrevious(CCObject*) { if (m_page) --m_page; render(); }
+    void onNext(CCObject*) { ++m_page; render(); }
+    void onChoose(CCObject* sender) {
+        auto at=m_page*Page+static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
+        if (at>=m_list.size()) return;
+        if (m_picked) m_picked(m_list[at].color);
+        onClose(sender);
+    }
+    bool init(std::function<void(RGB)> picked) {
+        if (!prepare(Width,Height)) return false;
+        m_picked=std::move(picked);
+        skin::round(m_background,12,208,Width-24,42,9,skin::panel,skin::border,.45f);
+        skin::round(m_background,12,15,Width-24,31,8,skin::panel,skin::border,.45f);
+        label("Biblioteca de colores",25,235,16.f,skin::bright,true);
+        label("ELIGE UNA MUESTRA PARA USARLA EN EL EDITOR",26,221,7.4f,skin::dim,true);
+        chip("x",397,229,24,23,menu_selector(LibraryPanel::closeTap));
+        m_recent=chip("Recientes",69,190,91,23,menu_selector(LibraryPanel::onRecent));
+        m_pinned=chip("Fijados",165,190,89,23,menu_selector(LibraryPanel::onPinned));
+        m_favorites=chip("Favoritos",260,190,89,23,menu_selector(LibraryPanel::onFavorites));
+        m_count=label("",366,190,8.5f);
+        m_empty=label("No hay colores en esta lista.",Width/2,111,11.f);
+        for (unsigned i=0;i<Page;++i) {
+            float x=52.f+(i%5)*82.f,y=153.f-(i/5)*43.f;
+            auto item=chip("",x,y,77,38,menu_selector(LibraryPanel::onChoose));
+            item.item->setTag(static_cast<int>(i));
+            item.text->setPosition({49,24});
+            item.text->setScale(.83f);
+            auto flags=skin::label(item.draw->getParent(),"",49,12,6.4f,skin::dim);
+            m_cells[i]={item,flags};
+        }
+        label("Fija o marca favoritos desde el panel de color.",27,31,8.5f,skin::dim,true);
+        m_previous=chip("<",313,30,29,19,menu_selector(LibraryPanel::onPrevious));
+        m_pageLabel=label("",351,30,8.1f);
+        m_next=chip(">",390,30,29,19,menu_selector(LibraryPanel::onNext));
+        render();
+        return true;
+    }
+public:
+    static void open(std::function<void(RGB)> picked) {
+        auto panel=new LibraryPanel;
+        if (!panel->init(std::move(picked))) { delete panel; return; }
+        panel->autorelease();
+        panel->setID("akiomae.color-picker/library");
+        panel->activate();
+    }
+};
+
+class OptimizePanel final : public ChildPopup {
+    static constexpr float Width=512,Height=296;
+    static constexpr unsigned PreviewLimit=384;
+    std::optional<picker::editor::Draft> m_draft;
+    picker::opt::Plan m_plan;
+    picker::preview::Viewport* m_view=nullptr;
+    CCLabelTTF *m_counts=nullptr,*m_ratio=nullptr,*m_hint=nullptr,*m_zoom=nullptr;
+    TextInput* m_input=nullptr;
+    Slider* m_slider=nullptr;
+    Chip m_original,m_result,m_create;
+    unsigned m_target=50;
+    bool m_showResult=true,m_created=false;
+    std::function<void()> m_onCopied;
+
+    void renderView(bool fit=false) {
+        auto layer=picker::preview::editorLayer();
+        bool proposal=m_showResult && m_draft->error.empty() && !m_created;
+        auto items=proposal ? m_draft->previewFor(m_plan,PreviewLimit) : picker::preview::selected(layer,PreviewLimit);
+        auto shown=m_view->show(std::move(items),layer?layer->m_effectManager:nullptr,fit);
+        auto total=proposal ? m_plan.pieces.size() : m_created ? m_plan.pieces.size() : m_draft->selectionCount;
+        if (shown<total && !m_created && m_draft->error.empty())
+            bounded(m_hint,fmt::format("Vista parcial: {} de {}. La copia usa todos.",shown,total),476);
+        m_zoom->setString(fmt::format("{}%",m_view->level()).c_str());
+        paint(m_original,!m_showResult?0x493268:skin::button,skin::bright,!m_showResult);
+        paint(m_result,m_showResult?0x493268:skin::button,skin::bright,m_showResult);
+    }
+    void recalculate(bool fit=false) {
+        m_plan=m_draft->plan(m_target);
+        auto count=m_draft->selectionCount;
+        bool valid=m_draft->error.empty();
+        auto pct=count ? 100.*m_plan.removed/count : 0.;
+        m_counts->setString(fmt::format("{}  >  {}",count,valid?std::to_string(m_plan.pieces.size()):"--").c_str());
+        m_ratio->setString(fmt::format("{} menos  /  {:.1f}%",m_plan.removed,pct).c_str());
+        bounded(m_hint,!valid?m_draft->error:!m_target?"Sube la meta para combinar piezas."
+            :!m_plan.removed?"No hay piezas compatibles contiguas para esa meta."
+            :fmt::format("{} piezas compatibles. Las no fusionadas se copian intactas.",m_draft->eligible),476);
+        bool available=valid && m_plan.removed>0 && !m_created;
+        m_create.item->setEnabled(available);
+        paint(m_create,available?skin::lavender:skin::button,available?skin::surface:skin::dim);
+        renderView(fit);
+    }
+    void onSlider(CCObject*) {
+        if (m_created) return;
+        m_target=static_cast<unsigned>(std::lround(m_slider->getValue()*100.f));
+        m_input->setString(std::to_string(m_target));
+        recalculate();
+    }
+    void onInput(std::string const& value) {
+        if (m_created || value.empty()) return;
+        unsigned target=0;
+        auto parsed=std::from_chars(value.data(),value.data()+value.size(),target);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size()) return;
+        m_target=std::min(target,100u);
+        if (target!=m_target) m_input->setString(std::to_string(m_target));
+        m_slider->setValue(float(m_target)/100.f);
+        recalculate();
+    }
+    void onOriginal(CCObject*) { if (!m_created) { m_showResult=false; renderView(); } }
+    void onResult(CCObject*) { if (!m_created && m_draft->error.empty()) { m_showResult=true; renderView(); } }
+    void onPlus(CCObject*) { m_view->zoom(1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
+    void onMinus(CCObject*) { m_view->zoom(1.f/1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
+    void onFit(CCObject*) { m_view->resetZoom(); m_zoom->setString("100%"); }
+    void onCreate(CCObject*) {
+        if (m_created || !m_plan.removed) return;
+        auto result=m_draft->createCopy(m_plan);
+        if (!result) {
+            bounded(m_hint,"No se pudo crear. Cierra el panel y vuelve a seleccionar el dibujo.",476);
+            return;
+        }
+        m_created=true;
+        m_create.item->setEnabled(false);
+        m_input->setEnabled(false);
+        m_slider->disableSlider();
+        m_original.item->setEnabled(false);
+        m_result.item->setEnabled(false);
+        paint(m_create,skin::panel,skin::mint);
+        m_create.text->setString("Copia creada");
+        Mod::get()->setSavedValue<int64_t>("optimization-target",static_cast<int64_t>(m_target));
+        renderView(true);
+        bounded(m_hint,result==m_plan.pieces.size() ? "Copia seleccionada a la derecha. Ctrl+Z deshace la creacion."
+            :fmt::format("Solo se crearon {} de {} objetos. Revisa o usa Ctrl+Z.",result,m_plan.pieces.size()),476);
+        if (m_onCopied) m_onCopied();
+    }
+    bool init(std::function<void()> copied) {
+        if (!prepare(Width,Height)) return false;
+        m_onCopied=std::move(copied);
+        m_draft.emplace(picker::preview::editorLayer());
+        m_target=static_cast<unsigned>(std::clamp<int64_t>(Mod::get()->getSavedValue<int64_t>("optimization-target",50),0,100));
+        skin::round(m_background,12,242,488,42,9,skin::panel,skin::border,.45f);
+        skin::round(m_background,12,51,200,184,9,skin::panel,skin::border,.45f);
+        skin::round(m_background,220,51,280,184,9,0x181425,skin::border,.45f);
+        skin::round(m_background,12,11,488,31,8,skin::panel,skin::border,.45f);
+        label("Optimizar dibujo",24,268,17.f,skin::bright,true);
+        label("FUSION SEGURA  /  EL ORIGINAL SE CONSERVA",25,253,7.7f,skin::mint,true);
+        chip("x",480,263,24,23,menu_selector(OptimizePanel::closeTap));
+        label("META DE REDUCCION",25,218,8.2f,skin::dim,true);
+        label("%",185,191,9.5f,skin::bright);
+        m_input=TextInput::create(CCSize{43,22},"50","chatFont.fnt");
+        if (!m_input) return false;
+        m_input->setPosition({151,191});
+        m_input->setFilter("0123456789");
+        m_input->setMaxCharCount(3);
+        m_input->setString(std::to_string(m_target));
+        m_input->setCallback([this](std::string const& value){onInput(value);});
+        m_mainLayer->addChild(m_input,1);
+        m_slider=Slider::create(this,menu_selector(OptimizePanel::onSlider),.8f);
+        if (!m_slider) return false;
+        m_slider->setPosition({111,166});
+        m_slider->setValue(float(m_target)/100.f);
+        m_slider->setLiveDragging(false);
+        m_mainLayer->addChild(m_slider,1);
+        label("OBJETOS ANTES Y DESPUES",25,139,7.8f,skin::dim,true);
+        m_counts=label("",25,115,19.f,skin::bright,true);
+        m_ratio=label("",25,97,9.5f,skin::mint,true);
+        m_create=chip("Crear copia",111,70,167,24,menu_selector(OptimizePanel::onCreate));
+        m_original=chip("Original",271,220,83,20,menu_selector(OptimizePanel::onOriginal));
+        m_result=chip("Resultado",363,220,89,20,menu_selector(OptimizePanel::onResult));
+        m_view=picker::preview::Viewport::create({268,122});
+        if (!m_view) return false;
+        m_view->setPosition({226,78});
+        m_mainLayer->addChild(m_view);
+        chip("-",268,64,23,17,menu_selector(OptimizePanel::onMinus));
+        m_zoom=label("",320,64,7.9f);
+        chip("+",369,64,23,17,menu_selector(OptimizePanel::onPlus));
+        chip("Ajustar",448,64,71,17,menu_selector(OptimizePanel::onFit));
+        m_hint=label("",24,27,9.f,skin::dim,true);
+        recalculate(true);
+        return true;
+    }
+public:
+    static void open(std::function<void()> onCopied) {
+        auto panel=new OptimizePanel;
+        if (!panel->init(std::move(onCopied))) { delete panel; return; }
+        panel->autorelease();
+        panel->setID("akiomae.color-picker/optimizer");
+        panel->activate();
+    }
+};
+
+class PickerPanel final : public StudioPopup {
+    static constexpr float Width=532,Height=300;
+    static constexpr unsigned PreviewLimit=384;
+    enum class Capture { None, Game, Desktop };
+    static inline PickerPanel* s_open=nullptr;
+    Capture m_capture=Capture::None;
+    Mode m_mode=Mode::Channel;
+    Part m_part=Part::Base;
+    std::optional<RGB> m_sample;
+    CCDrawNode* m_swatch=nullptr;
+    picker::preview::Viewport* m_view=nullptr;
+    CCLabelTTF *m_hex=nullptr,*m_rgb=nullptr,*m_description=nullptr,*m_summary=nullptr,*m_status=nullptr;
+    CCLabelTTF *m_zoom=nullptr,*m_previewHelp=nullptr,*m_previewEmpty=nullptr;
+    Chip m_channel,m_hsv,m_base,m_detail,m_apply,m_undo,m_copy,m_pin,m_favorite,m_optimize;
+
+    static LevelEditorLayer* currentEditor() { return picker::preview::editorLayer(); }
+    std::string hex() const { return m_sample?hexColor(*m_sample):"#------"; }
     void status(std::string const& text,unsigned color=skin::dim) {
-        m_status->setString(text.c_str());
+        bounded(m_status,text,338);
         m_status->setColor(picker::editor::native(RGB::fromPacked(color)));
+    }
+    void updatePreview(bool fit=false) {
+        auto layer=currentEditor();
+        auto objects=layer?layer->m_editorUI->getSelectedObjects():nullptr;
+        auto count=objects?objects->count():0;
+        auto render=picker::preview::selected(layer,PreviewLimit);
+        auto shown=m_view->show(std::move(render),layer?layer->m_effectManager:nullptr,fit);
+        m_previewEmpty->setVisible(shown==0);
+        bounded(m_previewEmpty,count?"No hay sprites compatibles.":layer?"Selecciona objetos y vuelve a abrir el panel.":"Disponible dentro del editor.",225);
+        m_previewHelp->setString(shown<count?fmt::format("Vista parcial: {} / {}",shown,count).c_str():"Arrastra para mover");
+        m_zoom->setString(fmt::format("{}%",m_view->level()).c_str());
     }
     void refresh() {
         paint(m_channel,m_mode==Mode::Channel?0x493268:skin::panel,skin::bright,m_mode==Mode::Channel);
@@ -176,31 +470,45 @@ class PickerPanel final : public Popup {
         auto ui=editor?editor->m_editorUI:nullptr;
         auto selected=ui?ui->getSelectedObjects():nullptr;
         auto count=selected?selected->count():0;
-        m_summary->setString(ui ? fmt::format("{} en seleccion",count).c_str() : "Sin editor abierto");
-        m_description->setString(m_mode==Mode::Channel ? "Crea un canal libre; no cambia otros objetos."
-            : "Conserva el canal y ajusta el HSV de cada objeto.");
+        m_summary->setString(ui ? fmt::format("{} seleccionados",count).c_str() : "Sin editor");
+        bounded(m_description,m_mode==Mode::Channel ? "Canal libre para los objetos elegidos."
+            : "Ajusta el HSV; mantiene el canal.",214);
         m_hex->setString(hex().c_str());
         m_rgb->setString(m_sample?fmt::format("RGB  {} / {} / {}",m_sample->r,m_sample->g,m_sample->b).c_str()
-            :"Elige un color para empezar.");
+            :"Sin color");
         m_swatch->clear();
-        skin::round(m_swatch,24,149,57,48,9,m_sample?m_sample->packed():skin::button,skin::dim,.6f);
-        if (!m_sample) skin::eyedropper(m_swatch,52,173,1.62f,skin::lavender);
+        skin::round(m_swatch,23,172,55,49,8,m_sample?m_sample->packed():skin::button,skin::dim,.6f);
+        if (!m_sample) skin::eyedropper(m_swatch,50,197,1.62f,skin::lavender);
         bool canApply=m_sample && count;
         bool canUndo=colorEdit().canUndo(editor);
+        auto remembered=m_sample?colors().get(*m_sample):nullptr;
+        bool pinned=remembered && remembered->has(picker::palette::Flag::Pin);
+        bool favorite=remembered && remembered->has(picker::palette::Flag::Favorite);
         m_apply.item->setEnabled(canApply);
         m_undo.item->setEnabled(canUndo);
         m_copy.item->setEnabled(m_sample.has_value());
+        m_pin.item->setEnabled(m_sample.has_value());
+        m_favorite.item->setEnabled(m_sample.has_value());
+        m_optimize.item->setEnabled(count>=2);
         paint(m_apply,canApply?skin::lavender:skin::button,canApply?skin::surface:skin::dim);
         paint(m_undo,skin::panel,canUndo?skin::bright:skin::dim);
         paint(m_copy,skin::button,m_sample?skin::bright:skin::dim);
+        paint(m_pin,pinned?0x493268:skin::button,m_sample?skin::bright:skin::dim,pinned);
+        paint(m_favorite,favorite?0x493268:skin::button,m_sample?skin::bright:skin::dim,favorite);
+        paint(m_optimize,skin::button,count>=2?skin::mint:skin::dim);
+        m_pin.text->setString(pinned?"Fijado":"Fijar");
+        m_favorite.text->setString(favorite?"Favorito":"Favorito +");
     }
     void finish(Result result) {
+        auto before=m_capture;
         if (m_capture==Capture::Game) gamePick().reset();
         m_capture=Capture::None;
         unschedule(schedule_selector(PickerPanel::poll));
         setVisible(true);
         if (result.state==State::Selected) {
             m_sample=result.color;
+            colors().record(result.color,before==Capture::Game?picker::palette::Source::Game:picker::palette::Source::Windows);
+            saveCatalog();
             Mod::get()->setSavedValue<int64_t>("last-rgb",static_cast<int64_t>(m_sample->packed()));
             status(currentEditor()?"Color listo. Elige como aplicarlo.":"Color guardado. Puedes aplicarlo al abrir el editor.",skin::mint);
         } else if (result.state==State::Cancelled) status("Seleccion cancelada.");
@@ -228,6 +536,41 @@ class PickerPanel final : public Popup {
     void onHSV(CCObject*) { m_mode=Mode::HSV; refresh(); }
     void onBase(CCObject*) { m_part=Part::Base; refresh(); }
     void onDetail(CCObject*) { m_part=Part::Detail; refresh(); }
+    void flag(picker::palette::Flag mode) {
+        if (!m_sample) return;
+        if (!colors().toggle(*m_sample,mode)) {
+            status("Biblioteca llena: desafija un color o quitalo de favoritos.",skin::warn);
+            return;
+        }
+        saveCatalog();
+        auto entry=colors().get(*m_sample);
+        bool set=entry && entry->has(mode);
+        status(mode==picker::palette::Flag::Pin?(set?"Color fijado.":"Color desfijado."):
+            (set?"Guardado en favoritos.":"Quitado de favoritos."),skin::mint);
+        refresh();
+    }
+    void onPin(CCObject*) { flag(picker::palette::Flag::Pin); }
+    void onFavorite(CCObject*) { flag(picker::palette::Flag::Favorite); }
+    void onLibrary(CCObject*) {
+        LibraryPanel::open([this](RGB color) {
+            if (s_open!=this) return;
+            m_sample=color;
+            Mod::get()->setSavedValue<int64_t>("last-rgb",static_cast<int64_t>(color.packed()));
+            status("Muestra recuperada de la biblioteca.",skin::mint);
+            refresh();
+        });
+    }
+    void onOptimize(CCObject*) {
+        OptimizePanel::open([this] {
+            if (s_open!=this) return;
+            refresh();
+            updatePreview(true);
+            status("El editor selecciono la copia optimizada.",skin::mint);
+        });
+    }
+    void onPlus(CCObject*) { m_view->zoom(1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
+    void onMinus(CCObject*) { m_view->zoom(1.f/1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }
+    void onFit(CCObject*) { m_view->resetZoom(); m_zoom->setString("100%"); }
     void onCopy(CCObject*) {
         if (m_sample) {
             bool copied=geode::utils::clipboard::write(hex());
@@ -245,58 +588,69 @@ class PickerPanel final : public Popup {
         if (result.skipped) reply+=fmt::format(" / {} omitidos",result.skipped);
         status(reply,skin::mint);
         refresh();
+        updatePreview();
     }
     void onUndo(CCObject*) {
         if (auto layer=currentEditor()) {
             auto count=colorEdit().undo(layer->m_editorUI,layer);
             status(count?fmt::format("Ultimo ajuste revertido en {} objetos.",count):"No quedan objetos para revertir.",skin::mint);
             refresh();
+            updatePreview();
         }
     }
-    void onCloseTap(CCObject* sender) { onClose(sender); }
-    bool init() {
-        if (!Popup::init(Width,Height)) return false;
-        auto view=CCDirector::sharedDirector()->getWinSize();
-        m_mainLayer->setScale(std::min({1.13f,(view.width-16)/Width,(view.height-16)/Height}));
-        m_bgSprite->setVisible(false);
-        m_closeBtn->setVisible(false);
-        m_buttonMenu->setAnchorPoint({0,0});
-        m_buttonMenu->setPosition({0,0});
-        auto background=CCDrawNode::create();
-        m_mainLayer->addChild(background,-3);
-        skin::round(background,0,0,Width,Height,14,skin::surface,skin::border);
-        skin::round(background,12,209,386,37,9,skin::panel,skin::border,.45f);
-        skin::round(background,12,138,386,66,9,skin::panel,skin::border,.45f);
-        skin::round(background,12,13,386,31,7,skin::panel,skin::border,.45f);
-        skin::round(background,21,217,22,22,6,0x4A3365,skin::border,.3f);
-        skin::eyedropper(background,32,228,1.f,skin::lavender);
-        skin::label(m_mainLayer,"Color Picker",52,231,15.f,skin::bright,true);
-        skin::label(m_mainLayer,"GOTEROS  /  EDITOR DE GEOMETRY DASH",53,218,7.2f,skin::dim,true);
-        m_summary=skin::label(m_mainLayer,"",350,229,8.f,skin::dim);
+    bool init() override {
+        if (!prepare(Width,Height)) return false;
+        skin::round(m_background,12,247,508,41,9,skin::panel,skin::border,.45f);
+        skin::round(m_background,12,55,240,184,9,skin::panel,skin::border,.45f);
+        skin::round(m_background,260,55,260,184,9,0x181425,skin::border,.45f);
+        skin::round(m_background,12,11,508,35,8,skin::panel,skin::border,.45f);
+        skin::round(m_background,22,255,24,24,6,0x4A3365,skin::border,.3f);
+        skin::eyedropper(m_background,34,267,1.f,skin::lavender);
+        label("Color Picker",54,273,15.f,skin::bright,true);
+        label("GOTEROS  /  EDITOR DE GEOMETRY DASH",55,259,7.1f,skin::dim,true);
+        chip("Biblioteca",337,267,84,23,menu_selector(PickerPanel::onLibrary));
+        m_optimize=chip("Optimizar",427,267,83,23,menu_selector(PickerPanel::onOptimize));
+        chip("x",494,267,23,23,menu_selector(PickerPanel::closeTap));
+        label("Vista de la seleccion",273,225,11.2f,skin::bright,true);
+        m_summary=label("",506,225,7.8f);
+        m_summary->setAnchorPoint({1,.5f});
         m_swatch=CCDrawNode::create();
         m_mainLayer->addChild(m_swatch,-1);
-        m_hex=skin::label(m_mainLayer,"",94,182,20.f,skin::bright,true);
-        m_rgb=skin::label(m_mainLayer,"",95,160,8.9f,skin::dim,true);
-        m_copy=chip("Copiar HEX",342,171,91,23,menu_selector(PickerPanel::onCopy));
-        chip("Gotero del juego",108,116,170,27,menu_selector(PickerPanel::onGame),skin::lavender);
-        chip("Gotero de Windows",302,116,170,27,menu_selector(PickerPanel::onDesktop),skin::mint);
-        skin::label(m_mainLayer,"APLICAR COMO",23,92,7.3f,skin::dim,true);
-        skin::label(m_mainLayer,"PARTE DEL OBJETO",224,92,7.3f,skin::dim,true);
-        m_channel=chip("Canal RGB",65,74,86,22,menu_selector(PickerPanel::onChannel));
-        m_hsv=chip("HSV",155,74,81,22,menu_selector(PickerPanel::onHSV));
-        m_base=chip("Base",262,74,80,22,menu_selector(PickerPanel::onBase));
-        m_detail=chip("Detalle",347,74,80,22,menu_selector(PickerPanel::onDetail));
-        m_description=skin::label(m_mainLayer,"",24,53,8.9f,skin::dim,true);
-        m_status=skin::label(m_mainLayer,"",22,28,8.3f,skin::dim,true);
-        m_undo=chip("Revertir",285,28,58,20,menu_selector(PickerPanel::onUndo));
-        m_apply=chip("Aplicar",354,28,69,20,menu_selector(PickerPanel::onApply));
-        chip("x",383,229,21,21,menu_selector(PickerPanel::onCloseTap));
-        m_summary->setAnchorPoint({1,.5f});
-        m_summary->setPosition({366,229});
+        m_hex=label("",88,204,21.f,skin::bright,true);
+        m_rgb=label("",89,185,8.9f,skin::dim,true);
+        chip("Gotero del juego",77,153,109,24,menu_selector(PickerPanel::onGame),skin::lavender);
+        chip("Gotero Windows",187,153,106,24,menu_selector(PickerPanel::onDesktop),skin::mint);
+        m_copy=chip("Copiar HEX",61,125,76,20,menu_selector(PickerPanel::onCopy));
+        m_pin=chip("Fijar",131,125,56,20,menu_selector(PickerPanel::onPin));
+        m_favorite=chip("Favorito +",203,125,74,20,menu_selector(PickerPanel::onFavorite));
+        label("MODO",23,105,7.3f,skin::dim,true);
+        label("PARTE",142,105,7.3f,skin::dim,true);
+        m_channel=chip("Canal RGB",54,89,62,20,menu_selector(PickerPanel::onChannel));
+        m_hsv=chip("HSV",111,89,43,20,menu_selector(PickerPanel::onHSV));
+        m_base=chip("Base",163,89,45,20,menu_selector(PickerPanel::onBase));
+        m_detail=chip("Detalle",215,89,50,20,menu_selector(PickerPanel::onDetail));
+        m_description=label("",23,67,8.3f,skin::dim,true);
+        m_view=picker::preview::Viewport::create({244,125});
+        if (!m_view) return false;
+        m_view->setPosition({268,84});
+        m_mainLayer->addChild(m_view);
+        m_previewEmpty=label("",390,148,9.1f,skin::dim);
+        m_previewHelp=label("",274,72,7.5f,skin::dim,true);
+        chip("-",390,71,20,17,menu_selector(PickerPanel::onMinus));
+        m_zoom=label("",418,71,7.4f);
+        chip("+",446,71,20,17,menu_selector(PickerPanel::onPlus));
+        chip("Ajustar",488,71,50,17,menu_selector(PickerPanel::onFit));
+        m_status=label("",22,29,8.6f,skin::dim,true);
+        m_undo=chip("Revertir",399,29,61,21,menu_selector(PickerPanel::onUndo));
+        m_apply=chip("Aplicar",475,29,75,21,menu_selector(PickerPanel::onApply));
         auto stored=Mod::get()->getSavedValue<int64_t>("last-rgb",-1);
-        if (stored>=0 && stored<=0xFFFFFF) m_sample=RGB::fromPacked(static_cast<unsigned>(stored));
+        if (stored>=0 && stored<=0xFFFFFF) {
+            m_sample=RGB::fromPacked(static_cast<unsigned>(stored));
+            if (!colors().get(*m_sample)) { colors().record(*m_sample,picker::palette::Source::Unknown); saveCatalog(); }
+        }
         status("Clic para tomar el color. Esc cancela el gotero.");
         refresh();
+        updatePreview(true);
         return true;
     }
     void releaseCapture() {
@@ -315,6 +669,7 @@ class PickerPanel final : public Popup {
     }
 public:
     static bool toggle() {
+        if (ChildPopup::closeIfOpen()) return true;
         if (s_open) {
             if (s_open->m_capture==Capture::Game) s_open->finish({State::Cancelled,{}});
             else if (s_open->m_capture==Capture::None) s_open->onClose(nullptr);
