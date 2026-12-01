@@ -23,8 +23,10 @@ using picker::editor::Part;
 using picker::win::State;
 using picker::win::Result;
 
-picker::win::GamePick& gamePick() { static auto* value=new picker::win::GamePick; return *value; }
-picker::win::DesktopPick& desktopPick() { static auto* value=new picker::win::DesktopPick; return *value; }
+picker::win::GamePick* gamePicker=nullptr;
+picker::win::DesktopPick* desktopPicker=nullptr;
+picker::win::GamePick& gamePick() { if (!gamePicker) gamePicker=new picker::win::GamePick; return *gamePicker; }
+picker::win::DesktopPick& desktopPick() { if (!desktopPicker) desktopPicker=new picker::win::DesktopPick; return *desktopPicker; }
 picker::editor::ColorEdit& colorEdit() { static picker::editor::ColorEdit value; return value; }
 picker::palette::Catalog& colors() {
     static auto catalog=picker::palette::Catalog::load(Mod::get()->getSavedValue<std::string>("color-catalog-v1",""));
@@ -395,6 +397,7 @@ class OptimizePanel final : public ChildPopup {
             :fmt::format("{} objetos menos en el nivel. Ctrl+Z revierte en {} paso(s).",
                 result->removed-result->created,result->created?2:1),476);
         if (m_onCopied) m_onCopied();
+        m_draft.reset();
     }
     void onCreate(CCObject*) { commit(true); }
     void onReduce(CCObject*) { if (m_plan.removed) commit(false); }
@@ -724,8 +727,8 @@ public:
 
 class $modify(PickerRenderHook,CCEGLView) {
     void swapBuffers() {
-        if (gamePick().pending()) {
-            if (auto dc=wglGetCurrentDC()) gamePick().frame(picker::win::topWindow(WindowFromDC(dc)),readGamePixel);
+        if (gamePicker && gamePicker->pending()) {
+            if (auto dc=wglGetCurrentDC()) gamePicker->frame(picker::win::topWindow(WindowFromDC(dc)),readGamePixel);
         }
         CCEGLView::swapBuffers();
     }
@@ -763,7 +766,7 @@ $on_mod(Loaded) {
 }
 
 $on_game(Exiting) {
-    gamePick().reset();
-    desktopPick().stop();
+    if (gamePicker) gamePicker->reset();
+    if (desktopPicker) desktopPicker->stop();
     colorEdit().clear();
 }

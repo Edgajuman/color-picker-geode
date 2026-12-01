@@ -96,7 +96,7 @@ inline RGB channelColor(GJEffectManager* manager,GameObject* object,Part part,in
 }
 
 class ColorEdit {
-    struct Change { Ref<GameObject> obj; ObjectColor before; ObjectColor after; };
+    struct Change { WeakRef<GameObject> obj; ObjectColor before; ObjectColor after; };
     std::vector<Change> m_undo;
     LevelEditorLayer* m_editor=nullptr;
     Part m_lastPart=Part::Base;
@@ -164,7 +164,7 @@ public:
             }
             auto after=ObjectColor(sprite);
             if (!(before==after)) {
-                changes.push_back({Ref<GameObject>(object),before,after});
+                changes.push_back({WeakRef<GameObject>(object),before,after});
                 update(layer,object);
                 ++result.changed;
             }
@@ -184,7 +184,8 @@ public:
         for (unsigned i=0;i<objects->count();++i) current.insert(static_cast<GameObject*>(objects->objectAtIndex(i)));
         unsigned restored=0;
         for (auto const& change:m_undo) {
-            auto object=change.obj.data();
+            auto held=change.obj.lock();
+            auto object=held.data();
             if (!current.contains(object)) continue;
             auto sprite=spriteFor(object,m_lastPart);
             if (!sprite || !(ObjectColor(sprite)==change.after)) continue;
