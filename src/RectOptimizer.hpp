@@ -26,6 +26,13 @@ struct Rect {
     double height() const { return units(top-bottom); }
     bool valid() const { return left<right && bottom<top; }
 };
+struct Transform {
+    double x=0,y=0,sx=1,sy=1;
+};
+inline std::pair<double,double> savePosition(double savedX,double savedY,double nodeX,double nodeY,
+    Transform const& target,double offset=0.) {
+    return {savedX+(target.x-nodeX)+offset,savedY+(target.y-nodeY)};
+}
 inline bool intersects(Rect a,Rect b) {
     return a.left<b.right && b.left<a.right && a.bottom<b.top && b.bottom<a.top;
 }
@@ -39,6 +46,7 @@ struct Silhouette {
     static constexpr unsigned resolution=24;
     std::array<std::uint32_t,resolution> rows {};
     bool rectangular=false, binary=false, simpleInk=false;
+    bool stretchX=false,stretchY=false;
     double diskCore=0.,diskOuter=0.;
     bool covers(double x,double y) const {
         if (x<0. || x>=1. || y<0. || y>=1.) return false;
@@ -57,6 +65,7 @@ struct Piece {
     Silhouette const* shape=nullptr;
     bool hitbox=false;
     bool approximate=false;
+    std::optional<Transform> transform {};
 };
 struct Plan {
     std::vector<Piece> pieces;

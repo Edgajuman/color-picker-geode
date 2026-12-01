@@ -71,6 +71,7 @@ inline void cloneChildren(CCNode* target,CCNode* source,GameObject* root,ccColor
 struct Item {
     GameObject* object=nullptr;
     std::optional<opt::Rect> overrideBounds;
+    std::optional<opt::Transform> transform {};
 };
 inline CCNode* clone(Item const& item,GJEffectManager* effects) {
     auto object=item.object;
@@ -126,7 +127,12 @@ inline CCNode* clone(Item const& item,GJEffectManager* effects) {
             sprite->addChild(glow,-1);
         }
     }
-    if (item.overrideBounds) {
+    if (item.transform) {
+        auto const& t=*item.transform;
+        sprite->setPosition({float(t.x),float(t.y)});
+        if (object->m_scaleX>0) sprite->setScaleX(float(object->getScaleX()*t.sx/object->m_scaleX));
+        if (object->m_scaleY>0) sprite->setScaleY(float(object->getScaleY()*t.sy/object->m_scaleY));
+    } else if (item.overrideBounds) {
         auto b=*item.overrideBounds;
         auto size=sprite->getContentSize();
         if (size.width>0 && size.height>0) {

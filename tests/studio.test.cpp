@@ -1,5 +1,6 @@
 #include "../src/Palette.hpp"
 #include "../src/RectOptimizer.hpp"
+#include "../src/vendor/paim/StructureOptimizerCore.hpp"
 #include <cassert>
 #include <set>
 
@@ -109,4 +110,23 @@ int main() {
     layers[2].depth=0;
     guardDrawOrder(layers);
     assert(shrink(layers,100).removed==0);
+
+    auto saved=savePosition(25,50,25,140,Transform{55,125,2,1},150);
+    assert(saved.first==205 && saved.second==35);
+    using namespace paimon::optimizer;
+    std::vector<ObjectRecord> grid;
+    for (int y=0;y<5;++y) for(int x=0;x<8;++x) {
+        ObjectRecord tile;
+        tile.index=grid.size();
+        tile.objectID=211;
+        tile.x=15.f+30.f*x;
+        tile.y=105.f+30.f*y;
+        tile.isEligible=true;
+        tile.isSolid=true;
+        tile.stretch=StretchCapability::Uniform2D;
+        tile.compatibilityKey="white-square";
+        grid.push_back(tile);
+    }
+    auto optimized=planStructureOptimization(grid);
+    assert(optimized.inputCount==40 && optimized.outputCount<=10 && optimized.solidOutputCount==optimized.outputCount);
 }

@@ -304,7 +304,7 @@ class OptimizePanel final : public ChildPopup {
     CCLabelTTF *m_counts=nullptr,*m_ratio=nullptr,*m_hint=nullptr,*m_zoom=nullptr;
     TextInput* m_input=nullptr;
     Slider* m_slider=nullptr;
-    Chip m_original,m_result,m_create,m_visualMode;
+    Chip m_original,m_result,m_create,m_reduce,m_visualMode;
     unsigned m_target=50;
     bool m_showResult=true,m_created=false,m_visual=false;
     std::function<void()> m_onCopied;
@@ -338,8 +338,9 @@ class OptimizePanel final : public ChildPopup {
         bounded(m_hint,hint,476);
         bool available=valid && !m_plan.pieces.empty() && !m_created;
         m_create.item->setEnabled(available);
-        paint(m_create,available?skin::lavender:skin::button,available?skin::surface:skin::dim);
-        m_create.text->setString(m_plan.removed?"Crear copia optimizada":m_draft->omitted?"Copiar sin triggers":"Copiar sin cambios");
+        m_reduce.item->setEnabled(available && m_plan.removed>0);
+        paint(m_reduce,available && m_plan.removed?skin::lavender:skin::button,available && m_plan.removed?skin::surface:skin::dim);
+        paint(m_create,skin::button,available?skin::bright:skin::dim);
         paint(m_visualMode,m_visual?0x493268:skin::button,skin::bright,m_visual);
         m_visualMode.text->setString(m_visual?"Modo: ajuste visual":"Modo: fiel");
         renderView(fit);
@@ -371,28 +372,32 @@ class OptimizePanel final : public ChildPopup {
         m_showResult=m_draft->error.empty();
         recalculate();
     }
-    void onCreate(CCObject*) {
+    void commit(bool copy) {
         if (m_created || m_plan.pieces.empty()) return;
-        auto result=m_draft->createCopy(m_plan);
+        auto result=m_draft->commit(m_plan,copy);
         if (!result) {
-            bounded(m_hint,"No se pudo crear. Cierra el panel y vuelve a seleccionar el dibujo.",476);
+            bounded(m_hint,"No se pudo aplicar el plan. Se conservaron los objetos originales.",476);
             return;
         }
         m_created=true;
         m_create.item->setEnabled(false);
+        m_reduce.item->setEnabled(false);
         m_input->setEnabled(false);
         m_slider->disableSlider();
         m_original.item->setEnabled(false);
         m_result.item->setEnabled(false);
         m_visualMode.item->setEnabled(false);
-        paint(m_create,skin::panel,skin::mint);
-        m_create.text->setString("Copia creada");
+        paint(m_create,skin::panel,copy?skin::mint:skin::dim);
+        paint(m_reduce,skin::panel,copy?skin::dim:skin::mint);
         Mod::get()->setSavedValue<int64_t>("optimization-target",static_cast<int64_t>(m_target));
         renderView(true);
-        bounded(m_hint,result==m_plan.pieces.size() ? "Copia seleccionada a la derecha. Ctrl+Z deshace la creacion."
-            :fmt::format("Solo se crearon {} de {} objetos. Revisa o usa Ctrl+Z.",result,m_plan.pieces.size()),476);
+        bounded(m_hint,copy ? fmt::format("Copia a la derecha: +{} objetos. El original sigue ahi. Ctrl+Z deshace.",result->created)
+            :fmt::format("{} objetos menos en el nivel. Ctrl+Z revierte en {} paso(s).",
+                result->removed-result->created,result->created?2:1),476);
         if (m_onCopied) m_onCopied();
     }
+    void onCreate(CCObject*) { commit(true); }
+    void onReduce(CCObject*) { if (m_plan.removed) commit(false); }
     bool init(std::function<void()> copied) {
         if (!prepare(Width,Height)) return false;
         m_onCopied=std::move(copied);
@@ -404,7 +409,7 @@ class OptimizePanel final : public ChildPopup {
         skin::round(m_background,220,51,280,184,9,0x181425,skin::border,.45f);
         skin::round(m_background,12,11,488,31,8,skin::panel,skin::border,.45f);
         label("Optimizar dibujo",24,268,17.f,skin::bright,true);
-        label("EL ORIGINAL SE CONSERVA  /  LA COPIA USA TUS OBJETOS",25,253,7.7f,skin::mint,true);
+        label("REDUCE EN EL LUGAR  /  O CREA UNA COPIA APARTE",25,253,7.7f,skin::mint,true);
         chip("x",480,263,24,23,menu_selector(OptimizePanel::closeTap));
         label("META DE REDUCCION",25,218,8.2f,skin::dim,true);
         label("%",185,191,9.5f,skin::bright);
@@ -426,7 +431,8 @@ class OptimizePanel final : public ChildPopup {
         label("OBJETOS ANTES Y DESPUES",25,119,7.8f,skin::dim,true);
         m_counts=label("",25,103,18.f,skin::bright,true);
         m_ratio=label("",25,88,8.f,skin::mint,true);
-        m_create=chip("Crear copia",111,70,167,24,menu_selector(OptimizePanel::onCreate));
+        m_reduce=chip("Reducir",70,69,86,22,menu_selector(OptimizePanel::onReduce));
+        m_create=chip("Crear copia",156,69,80,22,menu_selector(OptimizePanel::onCreate));
         m_original=chip("Original",271,220,83,20,menu_selector(OptimizePanel::onOriginal));
         m_result=chip("Resultado",363,220,89,20,menu_selector(OptimizePanel::onResult));
         m_view=picker::preview::Viewport::create({268,122});
@@ -593,7 +599,7 @@ class PickerPanel final : public StudioPopup {
             if (s_open!=this) return;
             refresh();
             updatePreview(true);
-            status("El editor selecciono la nueva copia.",skin::mint);
+            status("El resultado quedo seleccionado en el editor.",skin::mint);
         },[this] { if (s_open==this) hidePreview(false); })) hidePreview(true);
     }
     void onPlus(CCObject*) { m_view->zoom(1.3f); m_zoom->setString(fmt::format("{}%",m_view->level()).c_str()); }

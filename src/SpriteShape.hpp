@@ -97,6 +97,24 @@ class SpriteShapes {
         out.binary=colored && binary;
         out.simpleInk=colored && simple;
         out.rectangular=coversFrame && out.simpleInk;
+        auto texel=[&](int x,int y) {
+            int col=rotated?y:x,row=rotated?x:th-1-y;
+            return &data[(static_cast<std::size_t>(row)*w+col)*4];
+        };
+        auto same=[](auto a,auto b) {
+            if (a[3]<=1 && b[3]<=1) return true;
+            for (int i=0;i<4;++i) if (std::abs(int(a[i])-b[i])>1) return false;
+            return true;
+        };
+        out.stretchX=tw==ow && !k[8] && colored;
+        out.stretchY=th==oh && !k[9] && colored;
+        for (int y=0;y<th && (out.stretchX || out.stretchY);++y) {
+            for (int x=0;x<tw && (out.stretchX || out.stretchY);++x) {
+                auto p=texel(x,y);
+                if (out.stretchX && !same(p,texel(0,y))) out.stretchX=false;
+                if (out.stretchY && !same(p,texel(x,0))) out.stretchY=false;
+            }
+        }
         constexpr auto n=opt::Silhouette::resolution;
         double hole=2.,outer=0.;
         for (unsigned j=0;j<n;++j) for (unsigned i=0;i<n;++i) {

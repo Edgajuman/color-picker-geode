@@ -3,13 +3,14 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Color Picker",
-  "version": "v1.2.0",
+  "version": "v1.3.0",
   "developer": "Akiomae",
   "description": "Pick and save colors, inspect your selection and create optimized copies of pixel art.",
   "links": {
     "source": "https://github.com/Edgajuman/color-picker-geode"
   },
   "tags": ["editor", "utility", "interface"],
+  "resources": { "files": ["resources/Paimbnails-MIT.txt"] },
   "settings": {
     "open-picker": {
       "name": "Open Color Picker",
