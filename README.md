@@ -4,12 +4,12 @@ Pick pixels, reduce decorative builds, animate with native keyframes, and previe
 
 ## Download
 
-Choose the package matching your game in [Releases](https://github.com/Edgajuman/color-picker-geode/releases/latest). Both are Windows x64 builds of the same mod:
+**Editor Tools 2.1 is a beta.** Choose the Editor Tools beta in [Releases](https://github.com/Edgajuman/color-picker-geode/releases) and download the package matching your game. Both are Windows x64 builds of the same mod:
 
 - Geometry Dash **2.2091** with **Geode 6.1.0 or newer compatible 6.x**.
 - Geometry Dash **2.2081** with **Geode 5.x**.
 
-Put the matching `.geode` file in `geode/mods` and restart the game. Install only one package.
+Put the matching `.geode` file in `geode/mods` and restart the game. Replace the old Color Picker package if you had it installed; don't keep both files. We recommend testing the beta on a copy of an important level.
 
 ## Use the eyedroppers
 
