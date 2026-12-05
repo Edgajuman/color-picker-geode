@@ -1,12 +1,21 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
+#include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/general.hpp>
+#include <Geode/utils/async.hpp>
+#include <Geode/utils/file.hpp>
 #include "EditorOptimize.hpp"
+#include "EditorRecorder.hpp"
+#include "EditorTransport.hpp"
+#include "LocalProps.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
 #include <cstdio>
@@ -196,6 +205,7 @@ protected:
         if (active && m_return) m_return();
     }
 public:
+    static bool isOpen() { return s_active!=nullptr; }
     static bool closeIfOpen() {
         if (!s_active) return false;
         s_active->onClose(nullptr);
@@ -554,7 +564,8 @@ class PickerPanel final : public StudioPopup {
         if (!window) { status("No se encontro la ventana de Geometry Dash.",skin::warn); return; }
         m_capture=capture;
         setVisible(false);
-        bool started=capture==Capture::Game ? gamePick().begin(window) : desktopPick().begin(window);
+        auto lens=Mod::get()->getSettingValue<bool>("picker-loupe");
+        bool started=capture==Capture::Game ? gamePick().begin(window,lens) : desktopPick().begin(window,lens);
         if (!started) { finish({State::Unavailable,{}}); return; }
         schedule(schedule_selector(PickerPanel::poll),.05f);
     }
@@ -705,6 +716,7 @@ class PickerPanel final : public StudioPopup {
         Popup::onExit();
     }
 public:
+    static bool isOpen() { return s_open!=nullptr; }
     static bool toggle() {
         if (ChildPopup::closeIfOpen()) return true;
         if (s_open) {
@@ -723,6 +735,8 @@ public:
         return true;
     }
 };
+#include "StudioUi.inl"
+#include "ToolsDock.inl"
 }
 
 class $modify(PickerRenderHook,CCEGLView) {
@@ -738,30 +752,77 @@ class $modify(PickerEditorHook,EditorUI) {
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
         colorEdit().clear();
-        if (!Mod::get()->getSettingValue<bool>("editor-button")) return true;
-        auto menu=CCMenu::create();
-        menu->setID("akiomae.color-picker/editor-menu");
-        auto screen=CCDirector::sharedDirector()->getWinSize();
-        menu->setPosition({screen.width-38.f,screen.height-47.f});
-        auto graphic=CCNode::create();
-        graphic->setContentSize({26,23});
-        auto draw=CCDrawNode::create();
-        graphic->addChild(draw);
-        skin::round(draw,0,0,26,23,6,skin::panel,skin::lavender,.6f);
-        skin::eyedropper(draw,13,11.5f,1.12f,skin::lavender);
-        auto item=CCMenuItemSpriteExtra::create(graphic,this,menu_selector(PickerEditorHook::onOpenPicker));
-        item->setID("akiomae.color-picker/open");
-        menu->addChild(item);
-        addChild(menu,14);
+        picker::studio::Recorder::install(this);
+        picker::studio::Transport::install(this);
+        EditorToolsDock::install(this);
         return true;
     }
-    void onOpenPicker(CCObject*) { PickerPanel::toggle(); }
+    void scrollWheel(float y,float x) {
+        if (auto t=picker::studio::Transport::from(m_editorLayer);t && t->wheel(y)) return;
+        EditorUI::scrollWheel(y,x);
+    }
+    void onPlayback(CCObject* sender) {
+        if (auto t=picker::studio::Transport::from(m_editorLayer)) t->resetMusic(true);
+        EditorUI::onPlayback(sender);
+    }
+    void onPlaytest(CCObject* sender) {
+        if (auto t=picker::studio::Transport::from(m_editorLayer)) t->resetMusic(true);
+        EditorUI::onPlaytest(sender);
+    }
+};
+
+class $modify(EditorToolsGrid,DrawGridLayer) {
+    void update(float dt) {
+        auto transport=picker::studio::Transport::from(m_editorLayer);
+        if (!transport || !transport->freeze(this)) {DrawGridLayer::update(dt);return;}
+        DrawGridLayer::update(0.f);
+        transport->freeze(this);
+    }
+};
+
+class $modify(EditorToolsCamera,GJBaseGameLayer) {
+    void updateCamera(float dt) {
+        auto editor=LevelEditorLayer::get();
+        auto transport=editor==this?picker::studio::Transport::from(editor):nullptr;
+        if (transport && transport->locked()) transport->forgetOffsets();
+        GJBaseGameLayer::updateCamera(dt);
+        if (transport && transport->locked()) transport->paintCamera();
+    }
+};
+
+class $modify(EditorToolsLayer,LevelEditorLayer) {
+    bool init(GJGameLevel* level,bool noUI) {
+        if (!LevelEditorLayer::init(level,noUI)) return false;
+        if (!noUI) picker::props::Overlay::sync(this);
+        return true;
+    }
+    void onStopPlaytest() {
+        if (auto t=picker::studio::Transport::from(this)) t->unlock();
+        LevelEditorLayer::onStopPlaytest();
+    }
+};
+
+class $modify(EditorToolsLocalPlay,PlayLayer) {
+#if GEODE_COMP_GD_VERSION == 22081
+    bool init(GJGameLevel* level,bool useReplay,bool dontCreateObjects) {
+        if (!PlayLayer::init(level,useReplay,dontCreateObjects)) return false;
+#else
+    bool init(GJGameLevel* level,bool dontCreateObjects) {
+        if (!PlayLayer::init(level,dontCreateObjects)) return false;
+#endif
+        if (!dontCreateObjects) picker::props::Overlay::sync(this);
+        return true;
+    }
 };
 
 $on_mod(Loaded) {
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;
-        return PickerPanel::toggle();
+        return tools_ui::Hub::toggle();
+    });
+    listenForKeybindSettingPresses("capture-pose",[](Keybind const&,bool down,bool repeat,double) {
+        if (!down || repeat || ChildPopup::isOpen() || PickerPanel::isOpen()) return false;
+        return EditorToolsDock::captureHere(picker::preview::editorLayer());
     });
 }
 

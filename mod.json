@@ -2,10 +2,10 @@
   "geode": "6.1.0",
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
-  "name": "Color Picker",
-  "version": "v1.3.0",
+  "name": "Editor Tools",
+  "version": "v2.0.0",
   "developer": "Akiomae",
-  "description": "Pick and save colors, inspect your selection and create optimized copies of pixel art.",
+  "description": "Pixel eyedropper, geometry optimizer, native keyframe and physics studio, local objects, and editor camera and music controls.",
   "links": {
     "source": "https://github.com/Edgajuman/color-picker-geode"
   },
@@ -13,8 +13,8 @@
   "resources": { "files": ["resources/Paimbnails-MIT.txt"] },
   "settings": {
     "open-picker": {
-      "name": "Open Color Picker",
-      "description": "Open the eyedropper tools in the editor or a game menu.",
+      "name": "Open Editor Tools",
+      "description": "Open Editor Tools in the editor, or Color Picker from a game menu.",
       "type": "keybind",
       "default": "F7"
     },
@@ -22,6 +22,13 @@
       "name": "Show editor button",
       "type": "bool",
       "default": true
-    }
+    },
+    "capture-pose": { "name": "Capture editor pose", "type": "keybind", "default": "F6" },
+    "picker-loupe": { "name": "Eyedropper magnifier", "type": "bool", "default": true },
+    "quick-colors": { "name": "Pin Color Picker", "type": "bool", "default": true },
+    "quick-optimize": { "name": "Pin optimizer", "type": "bool", "default": true },
+    "quick-keyframes": { "name": "Pin keyframes", "type": "bool", "default": true },
+    "quick-physics": { "name": "Pin physics", "type": "bool", "default": false },
+    "quick-objects": { "name": "Pin local object library", "type": "bool", "default": false }
   }
 }

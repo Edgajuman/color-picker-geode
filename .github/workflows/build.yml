@@ -1,8 +1,8 @@
-name: Build Color Picker
+name: Build Editor Tools
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'editor-tools/**']
   pull_request:
   workflow_dispatch:
 
@@ -23,6 +23,8 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/color.test.cpp -o "$RUNNER_TEMP/colors" && "$RUNNER_TEMP/colors"
       - name: Verify saved colors and geometry-preserving optimization
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/studio.test.cpp src/vendor/paim/StructureOptimizerCore.cpp -o "$RUNNER_TEMP/studio" && "$RUNNER_TEMP/studio"
+      - name: Verify keyframes and collision simulation
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/timeline.test.cpp -o "$RUNNER_TEMP/timeline" && "$RUNNER_TEMP/timeline"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests

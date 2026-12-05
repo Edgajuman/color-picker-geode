@@ -1,7 +1,10 @@
-# Color Picker
+# Editor Tools
 
-Two eyedroppers, one palette. Pick a color anywhere in Geometry Dash or from a visible Windows window, then apply it to the base or detail of your editor selection.
+One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access.
 
-Use **F7** or the editor's eyedropper button. Create an exact RGB channel or keep the original channel and match with HSV. See and copy the HEX code before making changes.
+- **Color Picker:** In-game and desktop eyedroppers with a pixel magnifier. Save favorite colors, apply RGB or HSV, and preview your selection.
+- **Optimizer:** Compare the original and a reduced version before you change anything.
+- **Keyframes and physics:** Capture editor poses with **F6** or simulate a rigid shape. Bake the result into native Geometry Dash triggers.
+- **Local objects:** Import your own art for local projects, with optional native collision or a music pulse. Images do not travel with a shared level.
 
-Keep a library of recent, pinned and favorite colors. Preview your selection with pan and zoom. In **Optimizar**, compare your structure with a proposed copy, merge compatible shapes without replacing the original, and choose whether to permit approximate decorative adjustments.
+Use the lock during a playtest to move the camera independently, and the pause button in the music preview to resume from the same place.

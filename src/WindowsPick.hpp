@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ColorMath.hpp"
+#include "PickerLens.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -86,6 +87,8 @@ public:
 class GamePick {
     HWND m_window=nullptr;
     Cursor m_cursor {{183,144,255}};
+    PickerLens m_lens;
+    bool m_showLens=false;
     Result m_result;
     bool m_pressed=false,m_cursorShown=false;
     std::optional<POINT> m_point;
@@ -128,15 +131,17 @@ class GamePick {
         return DefSubclassProc(hwnd,message,w,l);
     }
     void finish(std::optional<RGB> color) {
+        m_lens.hide();
         m_result=color ? Result{State::Selected,*color} : Result{State::Unavailable,{}};
         m_point.reset();
     }
 public:
-    bool begin(HWND window) {
+    bool begin(HWND window,bool showLens) {
         reset();
         if (!window || GetWindowThreadProcessId(window,nullptr)!=GetCurrentThreadId()) return false;
         if (!SetWindowSubclass(window,input,subId,reinterpret_cast<DWORD_PTR>(this))) return false;
         m_window=window; m_started=Clock::now(); m_result.state=State::Selecting;
+        m_showLens=showLens;
         CURSORINFO cursor {};
         cursor.cbSize=sizeof(CURSORINFO);
         if (GetCursorInfo(&cursor) && !(cursor.flags&CURSOR_SHOWING)) { ShowCursor(TRUE); m_cursorShown=true; }
@@ -160,6 +165,16 @@ public:
             auto point=*m_point;
             finish(ClientToScreen(m_window,&point) && topWindow(WindowFromPoint(point))==m_window ? screenPixel(point):std::nullopt);
         } else if (now-m_started>std::chrono::seconds(45)) m_result.state=State::Cancelled;
+        if (m_showLens && !m_point && m_result.state==State::Selecting) {
+            RECT rect{};
+            POINT point{},a{},b{};
+            if (GetForegroundWindow()==m_window && GetCursorPos(&point) && GetClientRect(m_window,&rect)) {
+                b={rect.right,rect.bottom};
+                if (ClientToScreen(m_window,&a) && ClientToScreen(m_window,&b)) {
+                    rect={a.x,a.y,b.x,b.y};m_lens.update(point,&rect);
+                } else m_lens.hide();
+            } else m_lens.hide();
+        }
         return m_result;
     }
     void reset() {
@@ -169,6 +184,7 @@ public:
         }
         if (m_cursorShown) ShowCursor(FALSE);
         m_window=nullptr; m_pressed=false; m_cursorShown=false;
+        m_lens.reset();
         m_point.reset(); m_result={};
     }
     bool pending() const { return m_point.has_value() && m_result.state==State::Selecting; }
@@ -180,6 +196,8 @@ class DesktopPick {
     struct Overlay {
         HWND game=nullptr,mask=nullptr,hint=nullptr,target=nullptr;
         Cursor cursor {{141,239,215}};
+        PickerLens lens;
+        bool showLens=false;
         bool armed=false,done=false;
         Clock::time_point started=Clock::now();
         Result outcome {State::Cancelled,{}};
@@ -197,7 +215,7 @@ class DesktopPick {
             }
             InvalidateRect(hint,nullptr,FALSE);
         }
-        void hide() { ShowWindow(hint,SW_HIDE); ShowWindow(mask,SW_HIDE); }
+        void hide() { lens.hide(); ShowWindow(hint,SW_HIDE); ShowWindow(mask,SW_HIDE); }
         void show() {
             ShowWindow(mask,SW_SHOW);
             SetForegroundWindow(mask);
@@ -262,6 +280,14 @@ class DesktopPick {
                 case WM_TIMER:
                     if (own->picker->m_cancel || Clock::now()-own->started>std::chrono::seconds(60))
                         own->close({State::Cancelled,{}});
+                    else if (own->armed && own->showLens) {
+                        POINT point{};RECT area{};
+                        if (GetCursorPos(&point)) {
+                            if (!own->target) own->lens.update(point);
+                            else if (!IsIconic(own->target) && GetWindowRect(own->target,&area)) own->lens.update(point,&area);
+                            else own->lens.hide();
+                        }
+                    } else own->lens.hide();
                     return 0;
             }
             return DefWindowProcW(hwnd,message,w,l);
@@ -296,10 +322,10 @@ class DesktopPick {
     std::thread m_worker;
     RGB m_color {};
 
-    Result run(HWND game) {
+    Result run(HWND game,bool showLens) {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         Overlay overlay;
-        overlay.game=game; overlay.picker=this;
+        overlay.game=game; overlay.picker=this; overlay.showLens=showLens;
         auto module=GetModuleHandleW(nullptr);
         auto newClass=[&](wchar_t const* name,WNDPROC proc) {
             WNDCLASSW cls {};
@@ -316,7 +342,7 @@ class DesktopPick {
         overlay.hint=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
             hintClass,L"",WS_POPUP,0,0,420,54,nullptr,nullptr,module,&overlay);
         const bool usable=overlay.mask && overlay.hint && SetLayeredWindowAttributes(overlay.mask,0,1,LWA_ALPHA) &&
-            SetTimer(overlay.mask,1,120,nullptr);
+            SetTimer(overlay.mask,1,showLens?42:120,nullptr);
         bool restore=false;
         if (usable && !m_cancel) {
             m_mask=overlay.mask;
@@ -342,13 +368,13 @@ class DesktopPick {
         return overlay.outcome;
     }
 public:
-    bool begin(HWND game) {
+    bool begin(HWND game,bool showLens) {
         if (m_state==State::Selecting) return false;
         if (m_worker.joinable()) m_worker.join();
         m_cancel=false; m_state=State::Selecting;
         try {
-            m_worker=std::thread([this,game] {
-                auto result=run(game);
+            m_worker=std::thread([this,game,showLens] {
+                auto result=run(game,showLens);
                 m_color=result.color;
                 m_state.store(result.state);
             });
