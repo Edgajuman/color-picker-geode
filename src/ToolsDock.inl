@@ -128,9 +128,9 @@ class EditorToolsDock final : public CCNode {
         if (showDock) {
             auto anchor=CCPoint{m_screen.width-29,m_screen.height-75};
             if (shown(m_ui->m_editObjectBtn)) {
-                auto p=center(m_ui->m_editObjectBtn);anchor={p.x-38,p.y-31};
+                auto p=center(m_ui->m_editObjectBtn);anchor=CCPoint{p.x-38,p.y-31};
                 if (shown(m_ui->m_deselectBtn)) {
-                    auto b=center(m_ui->m_deselectBtn);anchor={std::min(p.x,b.x)-39,b.y};
+                    auto b=center(m_ui->m_deselectBtn);anchor=CCPoint{std::min(p.x,b.x)-39,b.y};
                     if (shown(m_ui->m_goToLayerBtn)) anchor.x=std::min(anchor.x,center(m_ui->m_goToLayerBtn).x-32);
                 }
             }

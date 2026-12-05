@@ -99,11 +99,16 @@ class Library {
     Library() {
         auto raw=Mod::get()->getSavedValue<std::string>(field,"");
         auto parsed=matjson::parse(raw).unwrapOrDefault();
-        auto items=parsed.get<std::vector<matjson::Value>>("assets").unwrapOrDefault();
-        for (auto const& row:items) {
-            if (presets.size()>=40) break;
+        auto each=[&](char const* key,auto visitor) {
+            auto value=parsed.get(key);
+            if (!value.isOk()) return;
+            auto array=value.unwrap().asArray();
+            if (array.isOk()) for (auto const& row:array.unwrap()) if (!visitor(row)) break;
+        };
+        each("assets",[&](matjson::Value const& row) {
+            if (presets.size()>=40) return false;
             auto id=get(row,"id");
-            if (!validFileId(id) || lookup(id)) continue;
+            if (!validFileId(id) || lookup(id)) return true;
             Preset p;
             p.id=id; p.label=get(row,"name").substr(0,48);
             p.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOrDefault(),0,3));
@@ -111,19 +116,20 @@ class Library {
             p.hitWidth=setting(row,"hitW",30,3,240); p.hitHeight=setting(row,"hitH",30,3,240);
             p.pulse=setting(row,"pulse",.35,0,1.5);
             presets.push_back(std::move(p));
-        }
-        auto placed=parsed.get<std::vector<matjson::Value>>("placed").unwrapOrDefault();
-        for (auto const& row:placed) {
-            if (placements.size()>=1000) break;
+            return true;
+        });
+        each("placed",[&](matjson::Value const& row) {
+            if (placements.size()>=1000) return false;
             auto id=get(row,"id");
-            if (!validFileId(id) || !lookup(id)) continue;
+            if (!validFileId(id) || !lookup(id)) return true;
             Placement p;
             p.id=id; p.level=get(row,"level").substr(0,96);
             p.a=row.get<int>("a").unwrapOrDefault();p.b=row.get<int>("b").unwrapOrDefault();p.key=row.get<int>("key").unwrapOrDefault();
             p.sx=setting(row,"sx",1,.025,30);p.sy=setting(row,"sy",1,.025,30);
             if (p.a>0 && p.a<10000 && p.b>0 && p.b<10000 && p.a!=p.b && (p.key==1 || p.key==667 || p.key==3092))
                 placements.push_back(std::move(p));
-        }
+            return true;
+        });
     }
 public:
     static Library& get() { static Library value; return value; }
@@ -260,7 +266,7 @@ public:
             if (!obj || !obj->m_groups || obj->m_groupCount<2) continue;
             auto ids=reinterpret_cast<short const*>(obj->m_groups);
             Placement const* selected=nullptr;
-            for (int j=0;j<std::clamp<int>(obj->m_groupCount,0,1000) && !selected;++j) {
+            for (int j=0;j<std::clamp<int>(obj->m_groupCount,0,studio::groupLimit) && !selected;++j) {
                 auto it=groups.find(ids[j]);
                 if (it==groups.end()) continue;
                 for (auto candidate:it->second) if (candidate->key==obj->m_objectID && studio::member(obj,candidate->b)) {

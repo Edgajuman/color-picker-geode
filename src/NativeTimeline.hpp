@@ -10,10 +10,11 @@ namespace picker::studio {
 using namespace geode::prelude;
 using namespace picker::timeline;
 using NativeString=decltype(std::declval<GameObject*>()->getSaveString(static_cast<GJBaseGameLayer*>(nullptr)));
+inline constexpr int groupLimit=10;
 
 inline bool member(GameObject* object,int id) {
     auto groups=reinterpret_cast<short const*>(object->m_groups);
-    for (int i=0;groups && i<std::clamp<int>(object->m_groupCount,0,1000);++i) if (groups[i]==id) return true;
+    for (int i=0;groups && i<std::clamp<int>(object->m_groupCount,0,groupLimit);++i) if (groups[i]==id) return true;
     return false;
 }
 class GroupSlots {
@@ -27,7 +28,7 @@ public:
             auto obj=static_cast<GameObject*>(objects->objectAtIndex(i));
             if (!obj) continue;
             auto groups=reinterpret_cast<short const*>(obj->m_groups);
-            for (int k=0;groups && k<std::clamp<int>(obj->m_groupCount,0,1000);++k) add(groups[k]);
+            for (int k=0;groups && k<std::clamp<int>(obj->m_groupCount,0,groupLimit);++k) add(groups[k]);
             if (auto frame=typeinfo_cast<KeyframeGameObject*>(obj)) add(frame->m_keyframeGroup);
             if (auto effect=typeinfo_cast<EffectGameObject*>(obj)) {
                 add(effect->m_targetGroupID); add(effect->m_centerGroupID);
@@ -67,8 +68,11 @@ inline void setPose(LevelEditorLayer* layer,GameObject* obj,Pose const& pose) {
     layer->removeObjectFromSection(obj);
     obj->setPosition({float(pose.p.x),float(pose.p.y)});
     obj->setRotation(float(pose.angle));
-    obj->setScaleX(float(pose.sx));
-    obj->setScaleY(float(pose.sy));
+    obj->m_scaleX=obj->m_customScaleX=float(pose.sx);
+    obj->m_scaleY=obj->m_customScaleY=float(pose.sy);
+    obj->setScaleX(obj->m_scaleX);
+    obj->setScaleY(obj->m_scaleY);
+    obj->m_isDirty=true;
     obj->setObjectRectDirty(true);
     layer->addToSection(obj);
 }
@@ -127,8 +131,12 @@ inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors
     if (!layer || !layer->m_editorUI || !layer->m_objects || actors.size()!=frames.front().poses.size() ||
         !std::isfinite(launch.x) || !std::isfinite(launch.y) || std::abs(launch.x)>1999900. || std::abs(launch.y)>1999900.)
         return {0,0,"El editor o la seleccion cambiaron."};
-    for (auto obj:actors) if (!obj || !layer->m_objects->containsObject(obj) || obj->m_groupCount>997)
-        return {0,0,"Falta un objeto o ya no admite mas grupos."};
+    for (auto obj:actors) if (!obj || !layer->m_objects->containsObject(obj)) return {0,0,"Falta un objeto de la toma."};
+    for (auto const& track:plan.tracks) for (auto i:track.objects) {
+        int count=1+(track.objects.size()>1 && i==track.objects.front()?1:0);
+        if (actors[i]->m_groupCount>groupLimit-count)
+            return {0,0,"Un objeto ya tiene el maximo de grupos. Libera uno o dos y vuelve a intentar."};
+    }
     auto origin=saveOrigin(actors.front(),layer);
     if (!origin) return {0,0,"No se pudo convertir la posicion al formato de Geometry Dash."};
     GroupSlots slots(layer);
@@ -172,15 +180,27 @@ inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors
         return {0,0,"Los triggers no conservaron sus grupos nativos. Se cancelo el cambio."};
     }
     auto ui=layer->m_editorUI;
+    std::vector<std::pair<GameObject*,int>> assigned;
+    auto assign=[&](GameObject* obj,int group) {
+        obj->addToGroup(group);
+        if (!member(obj,group)) return false;
+        assigned.emplace_back(obj,group);
+        return true;
+    };
+    auto failGroups=[&] {
+        for (auto [obj,group]:assigned) obj->removeFromGroup(group);
+        rollback(layer,created);
+        return Inserted{0,0,"GD no pudo asignar los nuevos grupos. No se modificaron las poses."};
+    };
+    for (auto const& track:plan.tracks) {
+        for (auto index:track.objects) if (!assign(actors[index],track.target)) return failGroups();
+        if (track.parent!=track.target && !assign(actors[track.objects.front()],track.parent)) return failGroups();
+    }
     auto original=CCArray::create();
     for (auto obj:actors) original->addObject(obj);
     ui->deselectAll();
     ui->selectObjects(original,true);
     ui->createUndoObject(UndoCommand::Transform,true);
-    for (auto const& track:plan.tracks) {
-        for (auto index:track.objects) actors[index]->addToGroup(track.target);
-        if (track.parent!=track.target) actors[track.objects.front()]->addToGroup(track.parent);
-    }
     for (std::size_t i=0;i<actors.size();++i) setPose(layer,actors[i],frames.front().poses[i]);
     layer->recreateGroups();
     layer->dirtifyTriggers();
