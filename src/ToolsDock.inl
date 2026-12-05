@@ -83,7 +83,7 @@ class EditorToolsDock final : public CCNode {
             return r.getMinX()<o.getMaxX() && r.getMaxX()>o.getMinX() && r.getMinY()<o.getMaxY() && r.getMaxY()>o.getMinY();
         });
     }
-    std::optional<CCPoint> near(CCPoint expect,int tray,float rangeX,float rangeY) const {
+    std::optional<CCPoint> findSlot(CCPoint expect,int tray,float rangeX,float rangeY) const {
         std::optional<CCPoint> out;
         float score=1.e9f;
         for (float y=expect.y-rangeY;y<=expect.y+rangeY;y+=5.f) {
@@ -113,9 +113,9 @@ class EditorToolsDock final : public CCNode {
         std::optional<CCPoint> camera,song,capture,home;
         if (test) {
             auto btn=shown(m_ui->m_playtestStopBtn)?m_ui->m_playtestStopBtn:m_ui->m_playtestBtn;
-            if (btn) {auto p=center(btn);camera=near({p.x+29,p.y},0,55,35);}
+            if (btn) {auto p=center(btn);camera=findSlot({p.x+29,p.y},0,55,35);}
         } else if (m_ui->m_isPlayingMusic && m_ui->m_playbackBtn) {
-            auto p=center(m_ui->m_playbackBtn);song=near({p.x+28,p.y},0,55,35);
+            auto p=center(m_ui->m_playbackBtn);song=findSlot({p.x+28,p.y},0,55,35);
         }
         set(m_camera,camera);set(m_song,song);
         int pinned=0;
@@ -135,10 +135,10 @@ class EditorToolsDock final : public CCNode {
                 }
             }
             if (pinned) {
-                home=near(anchor,pinned,58,51);
+                home=findSlot(anchor,pinned,58,51);
                 m_canExpand=home.has_value();
             }
-            if (!home) home=near(anchor,0,85,55);
+            if (!home) home=findSlot(anchor,0,85,55);
         }
         set(m_home,home);
         if (home) {
@@ -149,7 +149,7 @@ class EditorToolsDock final : public CCNode {
                 m_slots[i]=p;m_occupied.push_back(hit(p,1));
             }
         }
-        if (record && record->active() && !record->physical && showDock && home) capture=near({home->x,home->y+31},0,21,22);
+        if (record && record->active() && !record->physical && showDock && home) capture=findSlot({home->x,home->y+31},0,21,22);
         set(m_capture,capture);
     }
     void step(float dt) {

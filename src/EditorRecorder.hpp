@@ -53,11 +53,11 @@ class Recorder final : public CCNode {
         if (!m_playing || !layer() || layer()->m_playbackMode==PlaybackMode::Playing || frames.size()<2) { stopGhosts(); return; }
         m_playhead+=std::clamp<double>(dt,0.,.15);
         auto last=frames.back().at;
-        if (loop && m_playhead>last+step) m_playhead=std::fmod(m_playhead,last+step);
+        auto closingTime=loop?frames[1].at:0.;
         auto it=std::upper_bound(frames.begin(),frames.end(),m_playhead,[](double t,Frame const& f){return t<f.at;});
         auto const& a=it==frames.begin()?frames.front():*(it-1);
         auto const& b=it==frames.end()?(loop?frames.front():frames.back()):*it;
-        double end=it==frames.end()?(loop?last+step:last):b.at;
+        double end=it==frames.end()?last+closingTime:b.at;
         auto blend=end>a.at?std::clamp((m_playhead-a.at)/(end-a.at),0.,1.):0.;
         if (easing==1) blend=blend*blend*(3.-2.*blend);
         for (std::size_t i=0;i<m_ghosts.size();++i) {
@@ -69,7 +69,7 @@ class Recorder final : public CCNode {
             ghost.node->setScaleX(ghost.sx*float(pose.sx));
             ghost.node->setScaleY(ghost.sy*float(pose.sy));
         }
-        if (!loop && m_playhead>last+.7) stopGhosts();
+        if (m_playhead>last+closingTime+.7) stopGhosts();
     }
 public:
     static constexpr unsigned frameLimit=150,actorLimit=350;

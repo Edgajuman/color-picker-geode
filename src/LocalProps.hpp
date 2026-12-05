@@ -99,7 +99,7 @@ class Library {
     Library() {
         auto raw=Mod::get()->getSavedValue<std::string>(field,"");
         auto parsed=matjson::parse(raw).unwrapOrDefault();
-        auto items=parsed.get("assets").unwrapOrDefault().asArray().unwrapOrDefault();
+        auto items=parsed.get<std::vector<matjson::Value>>("assets").unwrapOrDefault();
         for (auto const& row:items) {
             if (presets.size()>=40) break;
             auto id=get(row,"id");
@@ -112,7 +112,7 @@ class Library {
             p.pulse=setting(row,"pulse",.35,0,1.5);
             presets.push_back(std::move(p));
         }
-        auto placed=parsed.get("placed").unwrapOrDefault().asArray().unwrapOrDefault();
+        auto placed=parsed.get<std::vector<matjson::Value>>("placed").unwrapOrDefault();
         for (auto const& row:placed) {
             if (placements.size()>=1000) break;
             auto id=get(row,"id");

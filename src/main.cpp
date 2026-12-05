@@ -757,10 +757,17 @@ class $modify(PickerEditorHook,EditorUI) {
         EditorToolsDock::install(this);
         return true;
     }
+#if GEODE_COMP_GD_VERSION == 22081
     void scrollWheel(float y,float x) {
         if (auto t=picker::studio::Transport::from(m_editorLayer);t && t->wheel(y)) return;
         EditorUI::scrollWheel(y,x);
     }
+#else
+    bool scrollWheel(float y,float x) {
+        if (auto t=picker::studio::Transport::from(m_editorLayer);t && t->wheel(y)) return true;
+        return EditorUI::scrollWheel(y,x);
+    }
+#endif
     void onPlayback(CCObject* sender) {
         if (auto t=picker::studio::Transport::from(m_editorLayer)) t->resetMusic(true);
         EditorUI::onPlayback(sender);
@@ -783,7 +790,7 @@ class $modify(EditorToolsGrid,DrawGridLayer) {
 class $modify(EditorToolsCamera,GJBaseGameLayer) {
     void updateCamera(float dt) {
         auto editor=LevelEditorLayer::get();
-        auto transport=editor==this?picker::studio::Transport::from(editor):nullptr;
+        auto transport=static_cast<GJBaseGameLayer*>(editor)==static_cast<GJBaseGameLayer*>(this)?picker::studio::Transport::from(editor):nullptr;
         if (transport && transport->locked()) transport->forgetOffsets();
         GJBaseGameLayer::updateCamera(dt);
         if (transport && transport->locked()) transport->paintCamera();

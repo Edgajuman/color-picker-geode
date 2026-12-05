@@ -58,7 +58,7 @@ class AnimationPanel final : public WorkspacePopup {
         headline->setString(fmt::format("{} poses  /  {} objetos",length,recorder->objects()).c_str());
         duration->setString(fmt::format("{:.2f} s",seconds).c_str());
         bounded(status,recorder->status.empty()?"Captura una pose con F6 y vuelve al editor para mover la seleccion.":recorder->status,478);
-        loop.text->setString(recorder->loop?"Bucle: si":"Bucle: no");
+        loop.text->setString(recorder->loop?"Ruta cerrada":"Ruta abierta");
         easing.text->setString(recorder->easing?"Suave":"Lineal");
         paint(loop,recorder->loop?0x493268:skin::button,skin::bright,recorder->loop);
         paint(easing,recorder->easing?0x493268:skin::button,skin::bright,recorder->easing!=0);
