@@ -3,10 +3,10 @@ class EditorToolsDock final : public CCNode {
     using Transport=picker::studio::Transport;
     using Recorder=picker::studio::Recorder;
     struct Button { CCMenuItemSpriteExtra* item=nullptr; CCDrawNode* art=nullptr; };
-    enum Icon { Logo=5, Lock, Unlock, Pause, Play, Capture };
+    enum Icon { Logo=5, Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop };
     EditorUI* m_ui=nullptr;
     CCMenu* m_menu=nullptr;
-    Button m_home,m_camera,m_song,m_capture;
+    Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop;
     std::array<Button,5> m_tools{};
     std::array<CCPoint,5> m_slots{};
     std::array<bool,5> m_pin{};
@@ -14,7 +14,7 @@ class EditorToolsDock final : public CCNode {
     CCPoint m_homePoint{};
     CCSize m_screen{};
     float m_refresh=1.f,m_open=0.f;
-    bool m_canExpand=false,m_lastCamera=false,m_lastSong=false;
+    bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false;
     static constexpr float size=24.f, gap=4.f;
 
     void draw(Button const& b,int icon,unsigned tint,bool active) {
@@ -39,6 +39,10 @@ class EditorToolsDock final : public CCNode {
             case Pause: line(9,8,9,16,1.3f);line(15,8,15,16,1.3f);break;
             case Play: {CCPoint shape[]={{9,7},{17,12},{9,17}};d->drawPolygon(shape,3,ink,0,ink);break;}
             case Capture: d->drawDot({12,12},4,ink);line(5,12,7,12);line(17,12,19,12);break;
+            case ZoomIn: line(12,7,12,17,1.f); [[fallthrough]];
+            case ZoomOut: line(7,12,17,12,1.f);break;
+            case PreviewPlay: line(7,6,7,18);line(11,8,17,12);line(17,12,11,16);line(11,16,11,8);break;
+            case PreviewStop: {CCPoint shape[]={{8,8},{16,8},{16,16},{8,16}};d->drawPolygon(shape,4,ink,0,ink);break;}
         }
     }
     Button control(char const* id,int icon,unsigned tint,SEL_MenuHandler click,int index=0) {
@@ -109,6 +113,7 @@ class EditorToolsDock final : public CCNode {
         occupied(m_ui,5);
         auto transport=Transport::from(m_ui->m_editorLayer);
         bool test=transport && transport->testing();
+        bool preview=transport && transport->previewing();
         auto record=Recorder::from(m_ui->m_editorLayer);
         std::optional<CCPoint> camera,song,capture,home;
         if (test) {
@@ -118,6 +123,24 @@ class EditorToolsDock final : public CCNode {
             auto p=center(m_ui->m_playbackBtn);song=findSlot({p.x+28,p.y},0,55,35);
         }
         set(m_camera,camera);set(m_song,song);
+        std::optional<CCPoint> zoomOut,zoomIn;
+        if (camera && transport && transport->locked()) {
+            zoomOut=findSlot({camera->x+size+gap,camera->y},0,35,42);
+            if (zoomOut) m_occupied.push_back(hit(*zoomOut,2));
+            auto next=zoomOut.value_or(*camera);
+            zoomIn=findSlot({next.x+size+gap,next.y},0,35,42);
+        }
+        set(m_zoomOut,zoomOut);set(m_zoomIn,zoomIn);
+        std::optional<CCPoint> previewPlay,previewStop;
+        if ((!test || preview) && shown(m_ui->m_playbackBtn)) {
+            auto p=center(m_ui->m_playbackBtn);
+            previewPlay=findSlot({p.x+32,p.y},0,59,57);
+            if (previewPlay && preview) {
+                m_occupied.push_back(hit(*previewPlay,2));
+                previewStop=findSlot({previewPlay->x+size+gap,previewPlay->y},0,44,40);
+            }
+        }
+        set(m_previewPlay,previewPlay);set(m_previewStop,previewStop);
         int pinned=0;
         for (std::size_t i=0;i<m_pin.size();++i) {
             m_pin[i]=Mod::get()->getSettingValue<bool>(tools_ui::quick[i]);
@@ -154,14 +177,19 @@ class EditorToolsDock final : public CCNode {
     }
     void step(float dt) {
         auto transport=Transport::from(m_ui->m_editorLayer);
+        if (transport) transport->stepPreview(dt);
         if (transport && transport->locked()) transport->pointer(dt);
+        bool preview=transport && transport->previewing();
+        bool paused=preview && transport->layer()->m_playbackMode==PlaybackMode::Paused;
         if ((m_refresh-=dt)<=0 || (transport && transport->locked()!=m_lastCamera) ||
-            (transport && transport->musicPaused()!=m_lastSong)) {
+            (transport && transport->musicPaused()!=m_lastSong) || preview!=m_lastPreview || paused!=m_lastPreviewPaused) {
             m_refresh=.27f;
             reflow();
             m_lastCamera=transport && transport->locked();m_lastSong=transport && transport->musicPaused();
+            m_lastPreview=preview;m_lastPreviewPaused=paused;
             draw(m_camera,m_lastCamera?Unlock:Lock,skin::mint,m_lastCamera);
             draw(m_song,m_lastSong?Play:Pause,skin::lavender,m_lastSong);
+            draw(m_previewPlay,preview && !paused?Pause:PreviewPlay,0xf8bd90,preview);
         }
         auto p=convertToNodeSpace(geode::cocos::getMousePos());
         bool hovering=m_canExpand && m_home.item->isVisible() && hit(m_homePoint,4).containsPoint(p);
@@ -185,12 +213,25 @@ class EditorToolsDock final : public CCNode {
     void toggleCamera(CCObject*) {
         if (auto t=Transport::from(m_ui->m_editorLayer);t && t->testing()) {
             auto locked=t->toggleCamera();
-            Notification::create(locked?"Camara libre: arrastra con rueda o usa Ctrl + flechas.":"La camara sigue al jugador.",NotificationIcon::Info)->show();
+            Notification::create(locked?"Camara libre. Zoom con la rueda o +/-.":"La camara sigue al jugador.",NotificationIcon::Info)->show();
         }
+    }
+    void zoom(CCObject* sender) {
+        if (auto transport=Transport::from(m_ui->m_editorLayer))
+            transport->zoomCenter(static_cast<CCNode*>(sender)->getTag()>0);
     }
     void toggleSong(CCObject*) {
         if (auto t=Transport::from(m_ui->m_editorLayer);t && !t->toggleMusic())
             Notification::create("Inicia la vista previa de la cancion primero.",NotificationIcon::Warning)->show();
+    }
+    void previewPlay(CCObject*) {
+        if (auto transport=Transport::from(m_ui->m_editorLayer);transport) {
+            auto was=transport->previewing();
+            if (transport->togglePreview() && !was) Notification::create("Vista previa del nivel.",NotificationIcon::Info)->show();
+        }
+    }
+    void previewStop(CCObject*) {
+        if (auto transport=Transport::from(m_ui->m_editorLayer)) transport->stopPreview();
     }
     void record(CCObject*) {captureHere(m_ui->m_editorLayer);}
 public:
@@ -213,7 +254,11 @@ public:
         dock->addChild(dock->m_menu);
         dock->m_home=dock->control("akiomae.color-picker/open",Logo,skin::lavender,menu_selector(EditorToolsDock::openHub));
         dock->m_camera=dock->control("camera-lock",Lock,skin::mint,menu_selector(EditorToolsDock::toggleCamera));
+        dock->m_zoomOut=dock->control("camera-zoom-out",ZoomOut,skin::mint,menu_selector(EditorToolsDock::zoom),-1);
+        dock->m_zoomIn=dock->control("camera-zoom-in",ZoomIn,skin::mint,menu_selector(EditorToolsDock::zoom),1);
         dock->m_song=dock->control("music-pause",Pause,skin::lavender,menu_selector(EditorToolsDock::toggleSong));
+        dock->m_previewPlay=dock->control("level-preview-play",PreviewPlay,0xf8bd90,menu_selector(EditorToolsDock::previewPlay));
+        dock->m_previewStop=dock->control("level-preview-stop",PreviewStop,0xf8bd90,menu_selector(EditorToolsDock::previewStop));
         dock->m_capture=dock->control("capture-pose",Capture,0xf8bd90,menu_selector(EditorToolsDock::record));
         for (std::size_t i=0;i<dock->m_tools.size();++i)
             dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));

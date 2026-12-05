@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NativeTimeline.hpp"
+#include "LocalMedia.hpp"
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
 #include <filesystem>
@@ -9,7 +10,6 @@
 namespace picker::props {
 using namespace geode::prelude;
 using studio::NativeString;
-using Bytes=std::vector<unsigned char>;
 enum class Kind : unsigned { Decoration,Solid,Hazard,Music };
 inline char const* name(Kind k) {
     switch (k) {
@@ -27,15 +27,14 @@ inline int carrier(Kind kind) {
 inline bool validFileId(std::string_view id) {
     return id.size()==24 && std::ranges::all_of(id,[](char c){return (c>='0' && c<='9') || (c>='a' && c<='f');});
 }
-inline constexpr std::size_t byteLimit=5u*1024*1024;
 inline bool fitsImage(Bytes const& bytes) {
-    auto ok=[](unsigned w,unsigned h){return w && h && w<=2048 && h<=2048;};
     if (bytes.size()<24 || bytes.size()>byteLimit) return false;
+    if (gifHeader(bytes)) {auto [w,h]=gifDimensions(bytes);return dimensionsOK(w,h);}
     if (bytes[0]==0x89 && bytes[1]=='P' && bytes[2]=='N' && bytes[3]=='G' &&
         bytes[12]=='I' && bytes[13]=='H' && bytes[14]=='D' && bytes[15]=='R') {
         auto number=[&](std::size_t i) { return (unsigned(bytes[i])<<24)|(unsigned(bytes[i+1])<<16)|
             (unsigned(bytes[i+2])<<8)|unsigned(bytes[i+3]); };
-        return ok(number(16),number(20));
+        return dimensionsOK(number(16),number(20));
     }
     if (bytes[0]!=0xff || bytes[1]!=0xd8) return false;
     for (std::size_t i=2;i+5<bytes.size();) {
@@ -46,7 +45,7 @@ inline bool fitsImage(Bytes const& bytes) {
         auto span=static_cast<std::size_t>(bytes[i])*256+bytes[i+1];
         if (type==0xda || type==0xd9 || span<2 || span>bytes.size()-i) return false;
         if (type>=0xc0 && type<=0xcf && type!=0xc4 && type!=0xc8 && type!=0xcc)
-            return span>=8 && ok(unsigned(bytes[i+5])*256+bytes[i+6],unsigned(bytes[i+3])*256+bytes[i+4]);
+            return span>=8 && dimensionsOK(unsigned(bytes[i+5])*256+bytes[i+6],unsigned(bytes[i+3])*256+bytes[i+4]);
         i+=span;
     }
     return false;
@@ -62,31 +61,23 @@ inline Bytes read(std::filesystem::path const& path) {
         return {};
     return bytes;
 }
-inline Ref<CCTexture2D> decode(Bytes& bytes) {
-    if (bytes.empty()) return {};
-    CCImage image;
-    if (!image.initWithImageData(bytes.data(),static_cast<int>(bytes.size())) || image.getWidth()<1 ||
-        image.getHeight()<1 || image.getWidth()>2048 || image.getHeight()>2048) return {};
-    auto decoded=new CCTexture2D;
-    if (!decoded->initWithImage(&image)) { decoded->release(); return {}; }
-    Ref<CCTexture2D> hold(decoded);
-    decoded->release();
-    return hold;
-}
 struct Preset {
     std::string id,label;
     Kind kind=Kind::Decoration;
     double width=60,height=60,hitWidth=30,hitHeight=30,pulse=.35;
 };
 struct Placement {
-    std::string id,level;
+    Preset art;
+    std::string level;
     int a=0,b=0,key=0;
     double sx=1,sy=1;
+    bool portable=false;
 };
 class Library {
     static constexpr auto field="local-prop-library-v1";
     std::vector<Preset> presets;
     std::vector<Placement> placements;
+    std::unordered_map<std::string,std::weak_ptr<Media>> loaded;
     static double setting(matjson::Value const& row,char const* key,double fallback,double min,double max) {
         auto val=row.get<double>(key).unwrapOr(fallback);
         return std::isfinite(val)?std::clamp(val,min,max):fallback;
@@ -121,11 +112,17 @@ class Library {
         each("placed",[&](matjson::Value const& row) {
             if (placements.size()>=1000) return false;
             auto id=get(row,"id");
-            if (!validFileId(id) || !lookup(id)) return true;
+            auto preset=lookup(id);
+            if (!validFileId(id) || !preset) return true;
             Placement p;
-            p.id=id; p.level=get(row,"level").substr(0,96);
+            p.art=*preset;p.level=get(row,"level").substr(0,96);
             p.a=row.get<int>("a").unwrapOrDefault();p.b=row.get<int>("b").unwrapOrDefault();p.key=row.get<int>("key").unwrapOrDefault();
             p.sx=setting(row,"sx",1,.025,30);p.sy=setting(row,"sy",1,.025,30);
+            p.portable=row.get<bool>("global").unwrapOr(false);
+            auto kind=p.key==1?Kind::Solid:p.key==667?Kind::Hazard:p.art.kind==Kind::Music?Kind::Music:Kind::Decoration;
+            p.art.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOr(static_cast<int>(kind)),0,3));
+            p.art.width=setting(row,"w",p.art.width,4,480);p.art.height=setting(row,"h",p.art.height,4,480);
+            p.art.pulse=setting(row,"pulse",p.art.pulse,0,1.5);
             if (p.a>0 && p.a<10000 && p.b>0 && p.b<10000 && p.a!=p.b && (p.key==1 || p.key==667 || p.key==3092))
                 placements.push_back(std::move(p));
             return true;
@@ -149,12 +146,15 @@ public:
         }
         for (auto const& p:placements) {
             auto row=matjson::Value::object();
-            row["id"]=p.id;row["level"]=p.level;row["a"]=p.a;row["b"]=p.b;row["key"]=p.key;row["sx"]=p.sx;row["sy"]=p.sy;
+            row["id"]=p.art.id;row["level"]=p.level;row["a"]=p.a;row["b"]=p.b;row["key"]=p.key;row["sx"]=p.sx;row["sy"]=p.sy;
+            row["global"]=p.portable;row["kind"]=static_cast<int>(p.art.kind);
+            row["w"]=p.art.width;row["h"]=p.art.height;row["pulse"]=p.art.pulse;
             placed.push_back(std::move(row));
         }
         auto data=matjson::Value::object();
         data["assets"]=std::move(assets);data["placed"]=std::move(placed);
         Mod::get()->setSavedValue<std::string>(field,data.dump());
+        if (Mod::get()->saveData().isErr()) log::warn("Editor Tools could not save the local art library to disk.");
     }
     void update(Preset preset) {
         auto it=std::ranges::find(presets,preset.id,&Preset::id);
@@ -162,11 +162,12 @@ public:
         *it=std::move(preset);
         save();
     }
-    std::string import(std::filesystem::path const& source,std::string& error) {
+    std::string import(std::filesystem::path const& source,std::string& error,std::shared_ptr<Media>& preview) {
         if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes.";return {};}
         auto bytes=read(source);
-        auto texture=decode(bytes);
-        if (!texture.data()) {error="Elige un PNG o JPG valido: maximo 2048x2048 y 5 MB.";return {};}
+        preview=media::decode(bytes);
+        if (!preview) {error="Elige PNG, JPG o GIF valido: maximo 2048x2048, 5 MB y 180 cuadros.";return {};}
+        auto texture=preview->at();
         auto seed=std::chrono::steady_clock::now().time_since_epoch().count();
         auto id=fmt::format("{:016x}{:08x}",static_cast<std::uint64_t>(seed),static_cast<unsigned>(presets.size()+1));
         std::error_code ec;
@@ -190,39 +191,50 @@ public:
         auto w=texture->getContentSize().width,h=texture->getContentSize().height;
         if (w>0 && h>0) {p.width=std::max(4.f,60*w/std::max(w,h));p.height=std::max(4.f,60*h/std::max(w,h));}
         presets.push_back(std::move(p));
+        loaded[id]=preview;
         save();
         return id;
     }
-    Ref<CCTexture2D> texture(std::string_view id) {
+    std::shared_ptr<Media> spriteMedia(std::string_view id) {
         if (!validFileId(id)) return {};
+        auto key=std::string(id);
+        if (auto found=loaded.find(key);found!=loaded.end()) if (auto asset=found->second.lock()) return asset;
         auto bytes=read(file(id));
-        return decode(bytes);
+        auto asset=media::decode(bytes);
+        if (asset) loaded[key]=asset;
+        return asset;
     }
     bool place(LevelEditorLayer* layer,Preset preset,std::string& error);
 };
 inline std::string levelName(GJBaseGameLayer* layer) {
     return layer && layer->m_level?std::string(layer->m_level->m_levelName.c_str()).substr(0,96):std::string();
 }
+inline bool localScene(GJBaseGameLayer* layer) {
+    return layer && layer->m_level && (layer->m_isEditor || layer->m_level->m_levelType==GJLevelType::Editor);
+}
 class Overlay final : public CCNode {
     struct Sprite {
+        GameObject* key=nullptr;
         WeakRef<GameObject> actor;
         CCSprite* art=nullptr;
         Preset preset;
+        std::shared_ptr<Media> media;
         double sx=1,sy=1;
     };
     GJBaseGameLayer* m_game=nullptr;
     std::vector<Sprite> m_items;
     bool m_meter=false,m_isMusical=false;
     float m_level=0.;
+    double m_elapsed=0.;
 
     void releaseMeter() {
         if (!std::exchange(m_meter,false)) return;
         if (auto fmod=FMODAudioEngine::sharedEngine()) fmod->disableMetering();
     }
     void tick(float dt) {
-        auto audio=FMODAudioEngine::sharedEngine();
+        m_elapsed+=std::clamp<double>(dt,0.,.15)*1000.;
         float value=0.f;
-        if (m_isMusical && audio && audio->isMusicPlaying(0)) {
+        if (auto audio=m_isMusical?FMODAudioEngine::sharedEngine():nullptr;audio && audio->isMusicPlaying(0)) {
             auto raw=audio->getMeteringValue();
             if (std::isfinite(raw)) value=std::clamp(raw,0.f,1.f);
         }
@@ -231,6 +243,7 @@ class Overlay final : public CCNode {
             auto obj=it->actor.lock();
             if (!obj.data()) { it->art->removeFromParent();it=m_items.erase(it);continue; }
             auto node=it->art;
+            if (auto frame=it->media->at(m_elapsed);frame!=node->getTexture()) node->setTexture(frame);
             auto size=node->getContentSize();
             auto p=obj->getPosition();
             auto parent=obj->getParent();
@@ -247,57 +260,70 @@ class Overlay final : public CCNode {
         }
         if (m_items.empty()) {releaseMeter();unschedule(schedule_selector(Overlay::tick));}
     }
+    void deferred(float) {rebuild();}
+    void queue() {
+        unschedule(schedule_selector(Overlay::deferred));
+        scheduleOnce(schedule_selector(Overlay::deferred),.06f);
+    }
+    static Overlay* get(GJBaseGameLayer* game) {
+        if (!game || !game->m_objectLayer) return nullptr;
+        return static_cast<Overlay*>(game->m_objectLayer->getChildByID("akiomae.color-picker/local-art"));
+    }
 public:
     void rebuild() {
+        std::unordered_map<std::string,std::shared_ptr<Media>> textures;
+        for (auto const& item:m_items) textures.try_emplace(item.preset.id,item.media);
         removeAllChildren();
         m_items.clear();
         releaseMeter();m_isMusical=false;
         unschedule(schedule_selector(Overlay::tick));
-        if (!m_game || !m_game->m_objects || !m_game->m_level || m_game->m_level->m_levelType!=GJLevelType::Editor) return;
+        if (!localScene(m_game) || !m_game->m_objects) return;
         auto level=levelName(m_game);
         auto& library=Library::get();
         std::unordered_map<int,std::vector<Placement const*>> groups;
-        for (auto const& bind:library.bindings()) if (bind.level==level) groups[bind.a].push_back(&bind);
+        for (auto const& bind:library.bindings()) groups[bind.a].push_back(&bind);
         if (groups.empty()) return;
-        std::map<std::string,Ref<CCTexture2D>> textures;
         bool musical=false;
-        for (unsigned i=0;i<m_game->m_objects->count() && m_items.size()<120;++i) {
+        for (unsigned i=0;i<m_game->m_objects->count();++i) {
             auto obj=static_cast<GameObject*>(m_game->m_objects->objectAtIndex(i));
             if (!obj || !obj->m_groups || obj->m_groupCount<2) continue;
             auto ids=reinterpret_cast<short const*>(obj->m_groups);
             Placement const* selected=nullptr;
-            for (int j=0;j<std::clamp<int>(obj->m_groupCount,0,studio::groupLimit) && !selected;++j) {
+            int priority=0;
+            bool ambiguous=false;
+            for (int j=0;j<std::clamp<int>(obj->m_groupCount,0,studio::groupLimit);++j) {
                 auto it=groups.find(ids[j]);
                 if (it==groups.end()) continue;
                 for (auto candidate:it->second) if (candidate->key==obj->m_objectID && studio::member(obj,candidate->b)) {
-                    selected=candidate;
-                    break;
+                    auto score=candidate->portable?3:candidate->level==level?2:obj->m_isHide?1:0;
+                    if (!score) continue;
+                    if (score>priority) {selected=candidate;priority=score;ambiguous=false;}
+                    else if (score==priority && score==1 && selected->art.id!=candidate->art.id) ambiguous=true;
+                    else if (score==priority && score==2) selected=candidate;
                 }
             }
-            if (!selected) continue;
-            auto preset=library.lookup(selected->id);
-            if (!preset) continue;
-            if (auto it=textures.find(preset->id);it==textures.end())
-                textures.try_emplace(preset->id,textures.size()<12?library.texture(preset->id):Ref<CCTexture2D>{});
-            auto texture=textures.find(preset->id)->second.data();
-            if (!texture) continue;
-            auto art=CCSprite::createWithTexture(texture);
+            if (!selected || ambiguous) continue;
+            auto const& preset=selected->art;
+            auto [it,inserted]=textures.try_emplace(preset.id);
+            if (inserted) it->second=library.spriteMedia(preset.id);
+            auto asset=it->second;
+            if (!asset) continue;
+            auto art=CCSprite::createWithTexture(asset->at(m_elapsed));
             if (!art) continue;
-            m_items.push_back({WeakRef<GameObject>(obj),art,*preset,selected->sx,selected->sy});
+            m_items.push_back({obj,WeakRef<GameObject>(obj),art,preset,std::move(asset),selected->sx,selected->sy});
             auto [z,order]=preview::renderOrder({obj,{}});
             addChild(art,std::clamp(z*1000+order,-100000,100000));
-            musical=musical || preset->kind==Kind::Music;
+            musical=musical || preset.kind==Kind::Music;
         }
         m_isMusical=musical;
         if (musical) if (auto audio=FMODAudioEngine::sharedEngine();audio && !audio->m_metering) {
             audio->enableMetering();m_meter=true;
         }
-        if (!m_items.empty()) {tick(0);schedule(schedule_selector(Overlay::tick),1.f/30.f);}
+        if (!m_items.empty()) {tick(0);schedule(schedule_selector(Overlay::tick),1.f/40.f);}
     }
     static void sync(GJBaseGameLayer* game) {
-        if (!game || !game->m_objectLayer || !game->m_level || game->m_level->m_levelType!=GJLevelType::Editor) return;
-        auto existing=game->m_objectLayer->getChildByID("akiomae.color-picker/local-art");
-        if (existing) { static_cast<Overlay*>(existing)->rebuild();return; }
+        if (!localScene(game) || !game->m_objectLayer) return;
+        if (auto existing=get(game)) {existing->rebuild();return;}
         auto node=new Overlay;
         if (!node->init()) {delete node;return;}
         node->m_game=game;
@@ -305,20 +331,31 @@ public:
         game->m_objectLayer->addChild(node,160);
         node->release();
         node->rebuild();
+        node->queue();
+    }
+    static void changed(GJBaseGameLayer* game) {if (auto overlay=get(game)) overlay->queue();}
+    static void deleted(GJBaseGameLayer* game,GameObject* obj) {
+        if (auto overlay=get(game)) std::erase_if(overlay->m_items,[&](auto const& item) {
+            if (item.key!=obj) return false;
+            item.art->removeFromParent();
+            return true;
+        });
     }
     void onExit() override { releaseMeter();CCNode::onExit(); }
 };
 inline bool Library::place(LevelEditorLayer* layer,Preset preset,std::string& error) {
     if (!layer || !layer->m_editorUI || !layer->m_level || !layer->m_objectLayer ||
-        layer->m_playbackMode!=PlaybackMode::Not || layer->m_level->m_levelType!=GJLevelType::Editor) {
+        layer->m_playbackMode!=PlaybackMode::Not || !localScene(layer)) {
         error="La biblioteca se coloca en el editor de un nivel local.";return false;
     }
     if (placements.size()>=1000) {error="Limite local de objetos alcanzado.";return false;}
-    if (!texture(preset.id).data()) {error="La imagen ya no esta disponible.";return false;}
+    auto asset=spriteMedia(preset.id);
+    if (!asset) {error="La imagen ya no esta disponible.";return false;}
     auto viewport=CCDirector::sharedDirector()->getWinSize();
     auto origin=layer->m_objectLayer->convertToNodeSpace({viewport.width/2,viewport.height*.56f});
     studio::GroupSlots slots(layer);
-    int a=slots.take(),b=slots.take();
+    for (auto const& placement:placements) {slots.reserve(placement.a);slots.reserve(placement.b);}
+    int a=slots.takeHigh(),b=slots.takeHigh();
     if (!a || !b) {error="No hay IDs libres para identificar el objeto local.";return false;}
     auto obj=layer->createObject(carrier(preset.kind),origin,true);
     if (!obj) {error="GD no pudo colocar el objeto nativo.";return false;}
@@ -326,8 +363,6 @@ inline bool Library::place(LevelEditorLayer* layer,Preset preset,std::string& er
     if ((preset.kind==Kind::Solid && obj->getType()!=GameObjectType::Solid) ||
         (preset.kind==Kind::Hazard && obj->getType()!=GameObjectType::Hazard)) return fail();
     auto undoArr=CCArray::createWithObject(obj);
-    auto undo=UndoObject::createWithArray(undoArr,UndoCommand::Paste);
-    if (!undo) return fail();
     auto r=obj->getObjectRect();
     bool physical=preset.kind==Kind::Solid || preset.kind==Kind::Hazard;
     auto width=r.size.width>0?r.size.width:30.f,height=r.size.height>0?r.size.height:30.f;
@@ -339,7 +374,10 @@ inline bool Library::place(LevelEditorLayer* layer,Preset preset,std::string& er
     obj->addToGroup(a);
     obj->addToGroup(b);
     if (!studio::member(obj,a) || !studio::member(obj,b)) return fail();
-    placements.push_back({preset.id,levelName(layer),a,b,obj->m_objectID,sx,sy});
+    obj->m_isDirty=true;
+    auto undo=UndoObject::createWithArray(undoArr,UndoCommand::Paste);
+    if (!undo) return fail();
+    placements.push_back({std::move(preset),levelName(layer),a,b,obj->m_objectID,sx,sy,true});
     save();
     layer->recreateGroups();
     layer->dirtifyTriggers();

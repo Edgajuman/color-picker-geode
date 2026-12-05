@@ -160,21 +160,26 @@ public:
 };
 
 class PhysicsPanel final : public WorkspacePopup {
-    static constexpr float W=500,H=278;
+    static constexpr float W=500,H=297;
     Recorder* recorder=nullptr;
     std::array<TextInput*,6> fields {};
-    Chip floor,solid;
+    Chip floor,solid,ramps,rotation;
     CCLabelTTF* status=nullptr;
-    bool hitFloor=true,hitSolid=true;
+    bool hitFloor=true,hitSolid=true,hitRamps=true,spin=true;
     void refresh() {
-        floor.text->setString(hitFloor?"Suelo: si":"Suelo: no");
-        solid.text->setString(hitSolid?"Solidos: si":"Solidos: no");
-        paint(floor,hitFloor?0x493268:skin::button,skin::bright,hitFloor);
-        paint(solid,hitSolid?0x493268:skin::button,skin::bright,hitSolid);
-        bounded(status,recorder->status.empty()?"Solo choca con suelo y bloques solidos estaticos; no con pendientes.":recorder->status,453);
+        auto flag=[](Chip const& button,char const* title,bool on) {
+            button.text->setString(fmt::format("{}: {}",title,on?"si":"no").c_str());
+            paint(button,on?0x493268:skin::button,on?skin::bright:skin::dim,on);
+        };
+        flag(floor,"Suelo",hitFloor);flag(solid,"Bloques",hitSolid);
+        flag(ramps,"Rampas",hitRamps);flag(rotation,"Giro",spin);
+        bounded(status,recorder->physical && !recorder->status.empty()?recorder->status:
+            "Activa Rampas para que la seleccion choque y se deslice por pendientes.",453);
     }
     void toggleFloor(CCObject*) {hitFloor=!hitFloor;refresh();}
     void toggleSolid(CCObject*) {hitSolid=!hitSolid;refresh();}
+    void toggleRamps(CCObject*) {hitRamps=!hitRamps;Mod::get()->setSavedValue("physics-ramps",hitRamps);refresh();}
+    void toggleSpin(CCObject*) {spin=!spin;Mod::get()->setSavedValue("physics-spin",spin);refresh();}
     void calculate(bool exportNow) {
         Physics p;
         p.gravity=number(fields[0],980,-6000,6000);
@@ -183,7 +188,10 @@ class PhysicsPanel final : public WorkspacePopup {
         p.bounce=number(fields[3],32,0,95)*.01;
         p.friction=number(fields[4],22,0,100)*.01;
         p.seconds=number(fields[5],3,.1,12);
-        if (!recorder->simulateNow(p,hitFloor,hitSolid)) {refresh();return;}
+        p.rotateOnContact=spin;
+        if (!recorder->simulateNow(p,hitFloor,hitSolid,hitRamps)) {
+            bounded(status,recorder->status,453);return;
+        }
         if (exportNow) {
             auto out=recorder->publish(-90);
             if (!out.error.empty()) {recorder->status=std::move(out.error);refresh();return;}
@@ -196,20 +204,24 @@ class PhysicsPanel final : public WorkspacePopup {
     bool init(Recorder* state) {
         recorder=state;
         if (!surface(W,H,"Physics Studio","SIMULACION PRECALCULADA   /   SIN FISICA EXTRA AL PUBLICAR",hues[3])) return false;
-        skin::round(m_background,12,51,476,165,9,skin::panel,skin::border,.4f);
+        hitRamps=Mod::get()->getSavedValue<bool>("physics-ramps",true);
+        spin=Mod::get()->getSavedValue<bool>("physics-spin",true);
+        skin::round(m_background,12,45,476,191,9,skin::panel,skin::border,.4f);
         constexpr std::array titles {"Gravedad (u/s2)","Velocidad X (u/s)","Velocidad Y (u/s)","Rebote (%)","Friccion (%)","Duracion (s)"};
         constexpr std::array initial {"980","0","0","32","22","3"};
         for (std::size_t i=0;i<fields.size();++i) {
             auto col=i/3;
-            float x=25.f+237.f*float(col),y=196.f-30.f*float(i%3);
+            float x=25.f+237.f*float(col),y=215.f-30.f*float(i%3);
             label(titles[i],x,y,9.5f,skin::dim,true);
             fields[i]=input(x+151,y,87,initial[i]);
         }
-        floor=chip("",79,105,115,20,menu_selector(PhysicsPanel::toggleFloor));
-        solid=chip("",205,105,113,20,menu_selector(PhysicsPanel::toggleSolid));
-        label("La seleccion cuenta como un cuerpo rigido.",325,106,7.4f,skin::dim,true);
-        chip("Simular / ver",101,70,145,24,menu_selector(PhysicsPanel::simulate));
-        primary(chip("Generar keyframes",363,70,206,24,menu_selector(PhysicsPanel::bakePhysics)),hues[3]);
+        floor=chip("",77,118,104,21,menu_selector(PhysicsPanel::toggleFloor));
+        solid=chip("",192,118,104,21,menu_selector(PhysicsPanel::toggleSolid));
+        ramps=chip("",307,118,104,21,menu_selector(PhysicsPanel::toggleRamps));
+        rotation=chip("",422,118,104,21,menu_selector(PhysicsPanel::toggleSpin));
+        label("La seleccion se mueve como un cuerpo. El giro respeta los objetos con rotacion limitada.",25,92,7.7f,skin::dim,true);
+        chip("Simular / ver",101,65,145,24,menu_selector(PhysicsPanel::simulate));
+        primary(chip("Generar keyframes",363,65,206,24,menu_selector(PhysicsPanel::bakePhysics)),hues[3]);
         status=label("",24,25,9.f,skin::dim,true);
         refresh();
         return true;
@@ -237,6 +249,8 @@ class PropsPanel final : public WorkspacePopup {
     TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr;
     Chip place,savePreset;
     CCSprite* thumbnail=nullptr;
+    std::shared_ptr<picker::props::Media> thumbMedia;
+    double thumbClock=0.;
     Kind mode=Kind::Decoration;
     bool closed=false;
 
@@ -266,6 +280,7 @@ class PropsPanel final : public WorkspacePopup {
     }
     void select(std::string id) {
         if (thumbnail) {thumbnail->removeFromParent();thumbnail=nullptr;}
+        unschedule(schedule_selector(PropsPanel::advanceThumb));
         auto& library=picker::props::Library::get();
         auto p=library.lookup(id);
         if (!p) {picked.clear();refresh();return;}
@@ -276,16 +291,24 @@ class PropsPanel final : public WorkspacePopup {
         hitW->setString(fmt::format("{:.2f}",p->hitWidth).c_str());
         hitH->setString(fmt::format("{:.2f}",p->hitHeight).c_str());
         pulse->setString(fmt::format("{:.0f}",100*p->pulse).c_str());
-        if (auto t=library.texture(picked);t.data()) {
-            thumbnail=CCSprite::createWithTexture(t.data());
+        thumbMedia=library.spriteMedia(picked);
+        thumbClock=0.;
+        if (thumbMedia) {
+            thumbnail=CCSprite::createWithTexture(thumbMedia->at());
             if (thumbnail) {
                 auto dim=thumbnail->getContentSize();
                 thumbnail->setScale(54.f/std::max({dim.width,dim.height,1.f}));
                 thumbnail->setPosition({231,193});
                 m_mainLayer->addChild(thumbnail,2);
+                if (thumbMedia->animated()) schedule(schedule_selector(PropsPanel::advanceThumb),1.f/40.f);
             }
         }
         refresh();
+    }
+    void advanceThumb(float dt) {
+        if (!thumbnail || !thumbMedia) return;
+        thumbClock+=std::clamp<double>(dt,0.,.15)*1000.;
+        if (auto frame=thumbMedia->at(thumbClock);frame!=thumbnail->getTexture()) thumbnail->setTexture(frame);
     }
     std::optional<picker::props::Preset> current() {
         const auto p=picker::props::Library::get().lookup(picked);
@@ -303,7 +326,7 @@ class PropsPanel final : public WorkspacePopup {
         if (choosing) return;
         using namespace geode::utils::file;
         FilePickOptions options;
-        options.filters.push_back({"Imagen PNG o JPEG",{"*.png","*.jpg","*.jpeg"}});
+        options.filters.push_back({"Imagen PNG, JPEG o GIF",{"*.png","*.jpg","*.jpeg","*.gif"}});
         choosing=true;
         async::spawn(pick(PickMode::OpenFile,std::move(options)),[self=Ref(this)](PickResult result) {
             choosing=false;
@@ -312,7 +335,8 @@ class PropsPanel final : public WorkspacePopup {
             if (!selected) return;
             auto& library=picker::props::Library::get();
             std::string error;
-            auto id=library.import(std::filesystem::path(selected->native()),error);
+            std::shared_ptr<picker::props::Media> preview;
+            auto id=library.import(std::filesystem::path(selected->native()),error,preview);
             if (id.empty()) {self->statusText=std::move(error);self->refresh();return;}
             self->page=(library.assets().size()-1)/self->rows.size();
             self->statusText="Imagen importada. Ajusta el tipo y el tamano antes de colocarla.";
@@ -331,14 +355,13 @@ class PropsPanel final : public WorkspacePopup {
         if (auto p=current()) {
             picker::props::Library::get().update(*p);
             picker::props::Overlay::sync(picker::preview::editorLayer());
-            statusText="Ajustes guardados en el PC. La hitbox nueva se usa al colocar otra pieza.";
+            statusText="Ajustes guardados para las proximas piezas. Las ya colocadas no cambian.";
             select(p->id);
         }
     }
     void insert(CCObject*) {
         if (auto p=current()) {
             auto& library=picker::props::Library::get();
-            library.update(*p);
             if (!library.place(picker::preview::editorLayer(),*p,statusText)) {refresh();return;}
             onClose(nullptr);
             Notification::create("Objeto local colocado en el centro de la vista.",NotificationIcon::Success,2.4f)->show();
@@ -348,7 +371,7 @@ class PropsPanel final : public WorkspacePopup {
         if (!surface(W,H,"Objetos locales","BIBLIOTECA PRIVADA   /   TEXTURAS SIN SUBIR A INTERNET",hues[4])) return false;
         skin::round(m_background,12,48,174,189,9,skin::panel,skin::border,.4f);
         skin::round(m_background,195,48,328,189,9,skin::panel,skin::border,.4f);
-        primary(chip("Importar PNG / JPG",99,219,149,23,menu_selector(PropsPanel::importFile)),hues[4]);
+        primary(chip("Importar imagen / GIF",99,219,149,23,menu_selector(PropsPanel::importFile)),hues[4]);
         for (std::size_t i=0;i<rows.size();++i) {
             rows[i]=chip("",99,192.f-24.f*float(i),149,20,menu_selector(PropsPanel::row));
             rows[i].item->setTag(int(i));

@@ -1,10 +1,12 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
+#include <Geode/modify/CCMouseDispatcher.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -776,6 +778,18 @@ class $modify(PickerEditorHook,EditorUI) {
         if (auto t=picker::studio::Transport::from(m_editorLayer)) t->resetMusic(true);
         EditorUI::onPlaytest(sender);
     }
+    void showUI(bool visible) {
+        auto t=picker::studio::Transport::from(m_editorLayer);
+        EditorUI::showUI(visible || (t && t->previewing()));
+    }
+    void undoLastAction(CCObject* sender) {
+        EditorUI::undoLastAction(sender);
+        picker::props::Overlay::changed(m_editorLayer);
+    }
+    void redoLastAction(CCObject* sender) {
+        EditorUI::redoLastAction(sender);
+        picker::props::Overlay::changed(m_editorLayer);
+    }
 };
 
 class $modify(EditorToolsGrid,DrawGridLayer) {
@@ -787,13 +801,65 @@ class $modify(EditorToolsGrid,DrawGridLayer) {
     }
 };
 
+class $modify(EditorToolsScroll,CCMouseDispatcher) {
+    bool dispatchScrollMSG(float y,float x) {
+        if (auto transport=picker::studio::Transport::from(LevelEditorLayer::get());transport && transport->locked() && transport->wheel(y))
+            return true;
+        return CCMouseDispatcher::dispatchScrollMSG(y,x);
+    }
+};
+
 class $modify(EditorToolsCamera,GJBaseGameLayer) {
-    void updateCamera(float dt) {
+    using CollisionObjects=decltype(GJBaseGameLayer::m_calcNonEffectObjects);
+    picker::studio::Transport* editorTransport() {
         auto editor=LevelEditorLayer::get();
-        auto transport=static_cast<GJBaseGameLayer*>(editor)==static_cast<GJBaseGameLayer*>(this)?picker::studio::Transport::from(editor):nullptr;
+        return static_cast<GJBaseGameLayer*>(editor)==static_cast<GJBaseGameLayer*>(this)?picker::studio::Transport::from(editor):nullptr;
+    }
+    void updateCamera(float dt) {
+        auto transport=editorTransport();
         if (transport && transport->locked()) transport->forgetOffsets();
         GJBaseGameLayer::updateCamera(dt);
         if (transport && transport->locked()) transport->paintCamera();
+    }
+    void preUpdateVisibility(float dt) {
+        if (auto transport=editorTransport();transport && transport->locked()) {
+            transport->visibilityFromCamera([&] {GJBaseGameLayer::preUpdateVisibility(dt);});
+            return;
+        }
+        GJBaseGameLayer::preUpdateVisibility(dt);
+    }
+    int checkCollisions(PlayerObject* player,float dt,bool ignoreDamage) {
+        if (auto transport=editorTransport();transport && transport->previewPlayer(player)) {
+            transport->constrainPreview(player);
+            auto result=GJBaseGameLayer::checkCollisions(player,dt,true);
+            transport->constrainPreview(player);
+            return result;
+        }
+        return GJBaseGameLayer::checkCollisions(player,dt,ignoreDamage);
+    }
+    void collisionCheckObjects(PlayerObject* player,CollisionObjects* objects,int count,float dt) {
+        auto transport=editorTransport();
+        if (!transport || !transport->previewPlayer(player)) {GJBaseGameLayer::collisionCheckObjects(player,objects,count,dt);return;}
+        if (!objects || count<1) return;
+        CollisionObjects safe;
+        for (std::size_t i=0;i<std::min(objects->size(),static_cast<std::size_t>(count));++i) {
+            auto obj=(*objects)[i];
+            if (!obj) continue;
+            auto type=obj->getType();
+            if (type==GameObjectType::Modifier || type==GameObjectType::EnterEffectObject || obj->isSpeedObject()) safe.push_back(obj);
+        }
+        if (!safe.empty()) GJBaseGameLayer::collisionCheckObjects(player,&safe,static_cast<int>(safe.size()),dt);
+    }
+    void handleButton(bool down,int button,bool first) {
+        if (auto transport=editorTransport();transport && transport->previewing()) return;
+        GJBaseGameLayer::handleButton(down,button,first);
+    }
+};
+
+class $modify(EditorToolsPlayer,PlayerObject) {
+    void playerDestroyed(bool noEffects) {
+        if (auto transport=picker::studio::Transport::from(LevelEditorLayer::get());transport && transport->previewPlayer(this)) return;
+        PlayerObject::playerDestroyed(noEffects);
     }
 };
 
@@ -803,9 +869,20 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         if (!noUI) picker::props::Overlay::sync(this);
         return true;
     }
+    void removeObject(GameObject* obj,bool noUndo) {
+        picker::props::Overlay::deleted(this,obj);
+        LevelEditorLayer::removeObject(obj,noUndo);
+    }
+    CCArray* createObjectsFromString(picker::studio::NativeString const& text,bool noUndo,bool noLimit) {
+        auto objects=LevelEditorLayer::createObjectsFromString(text,noUndo,noLimit);
+        if (objects && objects->count()) picker::props::Overlay::changed(this);
+        return objects;
+    }
     void onStopPlaytest() {
-        if (auto t=picker::studio::Transport::from(this)) t->unlock();
+        auto t=picker::studio::Transport::from(this);
+        if (t) t->beforeStop();
         LevelEditorLayer::onStopPlaytest();
+        if (t) t->afterStop();
     }
 };
 

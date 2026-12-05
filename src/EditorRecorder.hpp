@@ -150,30 +150,37 @@ public:
         status=fmt::format("Pose {} registrada",frames.size());
         return true;
     }
-    bool simulateNow(Physics physics,bool floor,bool solids) {
+    bool simulateNow(Physics physics,bool floor,bool solids,bool ramps) {
         if (!begin(true)) return false;
         auto const start=frames.front().poses;
         auto items=locked();
         std::vector<GameObject*> actors;
         for (auto const& ref:items) actors.push_back(ref.data());
+        bool fixed=physics.rotateOnContact && !std::ranges::all_of(actors,freelyRotates);
         std::string error;
-        auto path=buildPhysics(layer(),actors,start,physics,floor,solids,error);
+        auto path=buildPhysics(layer(),actors,physics,floor,solids,ramps,error);
         if (!error.empty() || !moving(path.keys) || path.keys.size()>360) {
             clear();
-            status=error.empty()?"La simulacion no genero un recorrido util. Revisa duracion y velocidad.":std::move(error);
+            if (!error.empty()) status=std::move(error);
+            else if (path.keys.size()>360) status="La trayectoria necesita demasiadas poses. Reduce la duracion.";
+            else status="La seleccion no se mueve. Revisa la gravedad o la velocidad inicial.";
             return false;
         }
+        auto origin=path.keys.front().pose.p;
         for (std::size_t i=1;i<path.keys.size();++i) {
             auto const& key=path.keys[i];
-            auto delta=key.pose.p-start.front().p;
             Frame f{start,key.at};
-            for (auto& pose:f.poses) pose.p=pose.p+delta;
+            for (auto& pose:f.poses) {
+                pose.p=key.pose.p+rotate(pose.p-origin,key.pose.angle);
+                pose.angle+=key.pose.angle;
+            }
             frames.push_back(std::move(f));
         }
         easing=0;
         loop=false;
         paint();
-        status=fmt::format("{} poses / {} impactos. Lista para previsualizar o generar.",frames.size(),path.contacts);
+        status=fmt::format("{} poses / {} impactos{}{}",frames.size(),path.contacts,
+            path.touchedRamp?" / contacto con rampa":"",fixed?" / giro no admitido por la seleccion":"");
         return true;
     }
     bool previewAnimation() {

@@ -19,7 +19,7 @@ inline bool member(GameObject* object,int id) {
 }
 class GroupSlots {
     std::bitset<10000> used;
-    int next=1;
+    int next=1,high=9999;
 public:
     explicit GroupSlots(LevelEditorLayer* layer) {
         auto add=[&](int id){if(id>0 && id<10000)used.set(static_cast<std::size_t>(id));};
@@ -40,6 +40,11 @@ public:
         while (next<10000 && used.test(static_cast<std::size_t>(next))) ++next;
         if (next==10000) return 0;
         return next++;
+    }
+    void reserve(int id) {if(id>0 && id<10000) used.set(static_cast<std::size_t>(id));}
+    int takeHigh() {
+        while (high>0 && used.test(static_cast<std::size_t>(high))) --high;
+        return high?high--:0;
     }
 };
 inline std::vector<GameObject*> selection(LevelEditorLayer* layer) {
@@ -220,42 +225,70 @@ inline Rect hitbox(GameObject* object) {
     return {r.getMinX(),r.getMinY(),r.getMaxX(),r.getMaxY()};
 }
 inline Rect combine(Rect a,Rect b) {
-    return a.valid()?Rect{std::min(a.l,b.l),std::min(a.b,b.b),std::max(a.r,b.r),std::max(a.t,b.t)}:b;
+    return a.valid()?united(a,b):b;
+}
+inline Vec midpoint(Rect r) {return {(r.l+r.r)*.5,(r.b+r.t)*.5};}
+inline Collider nativeRamp(GameObject* obj,Rect r) {
+    auto angle=shortest(obj->getObjectRotation());
+    auto quarter=static_cast<int>(std::round(angle/90.));
+    double w=r.r-r.l,h=r.t-r.b;
+    if (std::abs(angle-quarter*90.)<.04) {
+        angle=quarter*90.;
+        if (quarter%2) std::swap(w,h);
+    } else {
+        auto width=std::abs(obj->m_width*obj->m_spriteWidthScale*obj->m_scaleX);
+        auto height=std::abs(obj->m_height*obj->m_spriteHeightScale*obj->m_scaleY);
+        if (width>0.f && height>0.f) {w=width;h=height;}
+    }
+    return ramp(midpoint(r),w,h,angle,obj->isFlipX(),obj->isFlipY());
+}
+inline bool freelyRotates(GameObject* obj) {
+    return obj && (obj->canRotateFree() || obj->m_canRotateFree);
 }
 inline PhysicalPath buildPhysics(LevelEditorLayer* layer,std::span<GameObject* const> actors,
-    std::span<Pose const> poses,Physics physics,bool floor,bool solids,std::string& error) {
-    if (!layer || !layer->m_objects || poses.empty() || actors.size()!=poses.size()) return {};
+    Physics physics,bool floor,bool solids,bool ramps,std::string& error) {
+    if (!layer || !layer->m_objects || actors.empty()) return {};
     Rect body;
     for (auto obj:actors) {
         auto r=hitbox(obj);
         if (r.valid()) body=combine(body,r);
     }
     if (!body.valid()) { error="La seleccion no tiene limites utilizables."; return {}; }
-    auto pivot=poses.front().p;
-    std::vector<Rect> candidates;
+    physics.rotateOnContact=physics.rotateOnContact && std::ranges::all_of(actors,freelyRotates);
+    std::vector<Collider> candidates;
+    if (solids || ramps) candidates.reserve(256);
     if (floor) {
         auto offs=saveOrigin(actors.front(),layer);
         if (!offs) { error="No se pudo identificar la altura del suelo."; return {}; }
         auto ground=-offs->y;
-        candidates.push_back({-3000000.,ground-100000.,3000000.,ground});
+        candidates.push_back(box({-3000000.,ground-100000.,3000000.,ground}));
     }
-    if (solids) {
-        auto radius=std::min(60000.,physics.seconds*std::hypot(physics.velocityX,physics.velocityY)+
-            .5*std::abs(physics.gravity)*physics.seconds*physics.seconds+100.);
+    if (solids || ramps) {
+        auto speed=std::hypot(physics.velocityX,physics.velocityY);
+        auto radius=(speed+.5*std::abs(physics.gravity)*(physics.seconds+1./180.))*physics.seconds+120.;
         Rect region{body.l-radius,body.b-radius,body.r+radius,body.t+radius};
         std::unordered_set<GameObject*> moving(actors.begin(),actors.end());
         for (unsigned i=0;i<layer->m_objects->count();++i) {
             auto obj=static_cast<GameObject*>(layer->m_objects->objectAtIndex(i));
-            if (!obj || moving.contains(obj) || obj->getType()!=GameObjectType::Solid || obj->m_isNoTouch || obj->m_isPassable ||
-                std::abs(std::remainder(obj->getRotationX(),90.f))>.025f) continue;
+            if (!obj || moving.contains(obj) || obj->m_isNoTouch || obj->m_isPassable) continue;
+            auto kind=obj->getType();
+            bool slope=kind==GameObjectType::Slope && !obj->m_slopeIsHazard;
+            bool block=kind==GameObjectType::Solid || kind==GameObjectType::Breakable;
+            if (!(slope && ramps) && !(block && solids)) continue;
             auto r=hitbox(obj);
             if (!r.valid() || !overlap(r,region)) continue;
-            if (candidates.size()>=2200) { error="Hay demasiados solidos cercanos. Reduce la duracion o desactiva colisiones."; return {}; }
-            candidates.push_back(r);
+            if (candidates.size()>=2200) { error="Hay demasiados bloques o rampas cerca. Reduce la duracion."; return {}; }
+            if (slope) candidates.push_back(nativeRamp(obj,r));
+            else if (std::abs(std::remainder(obj->getObjectRotation(),90.f))>.04f) {
+                auto c=midpoint(r);
+                auto w=std::abs(obj->m_width*obj->m_spriteWidthScale*obj->m_scaleX)*.5;
+                auto h=std::abs(obj->m_height*obj->m_spriteHeightScale*obj->m_scaleY)*.5;
+                candidates.push_back(w>0 && h>0?oriented({c.x-w,c.y-h,c.x+w,c.y+h},c,obj->getObjectRotation()):box(r));
+            } else candidates.push_back(box(r));
         }
     }
-    auto result=simulate(body,pivot,candidates,physics);
-    if (result.obstructed) error="La estructura empieza dentro del suelo o de otro solido. Separa las piezas.";
+    auto result=simulate(body,midpoint(body),candidates,physics);
+    if (result.obstructed) error="La seleccion empieza dentro de un bloque, rampa o suelo. Separa las piezas.";
     return result;
 }
 }
