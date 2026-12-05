@@ -6,7 +6,6 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <cwchar>
 
 namespace picker::win {
 class PickerLens {
@@ -33,6 +32,26 @@ class PickerLens {
         auto brush=CreateSolidBrush(ink);
         if (brush) {FrameRect(dc,&r,brush);DeleteObject(brush);}
     }
+    static void code(HDC dc,std::uint32_t color) {
+        static constexpr unsigned char glyphs[][7]={
+            {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},{30,1,1,14,1,1,30},
+            {2,6,10,18,31,2,2},{31,16,16,30,1,1,30},{14,16,16,30,17,17,14},{31,1,2,4,8,8,8},
+            {14,17,17,14,17,17,14},{14,17,17,15,1,1,14},{14,17,17,31,17,17,17},{30,17,17,30,17,17,30},
+            {15,16,16,16,16,16,15},{30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
+            {10,10,31,10,31,10,10}
+        };
+        SetDCBrushColor(dc,RGB(253,249,255));
+        auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        int y=top+side+6;
+        for (int i=0;i<7;++i) {
+            auto digit=i?(color>>((6-i)*4))&15u:16u;
+            int x=edge+24+i*12;
+            for (int row=0;row<7;++row) for (int bit=0;bit<5;++bit) if (glyphs[digit][row]&(16>>bit)) {
+                RECT px{x+bit*2,y+row*2,x+bit*2+2,y+row*2+2};
+                FillRect(dc,&px,brush);
+            }
+        }
+    }
     void paint(HDC dc) const {
         fill(dc,{0,0,width,height},RGB(20,17,31));
         frame(dc,{0,0,width,height},RGB(146,119,195));
@@ -52,13 +71,7 @@ class PickerLens {
         auto center=m_bits[radius*pixels+radius]&0xffffffu;
         fill(dc,{edge,top+side+5,edge+15,height-5},RGB((center>>16)&255,(center>>8)&255,center&255));
         frame(dc,{edge,top+side+5,edge+15,height-5},RGB(146,119,195));
-        wchar_t label[12]{};
-        std::swprintf(label,std::size(label),L"#%06X",static_cast<unsigned>(center));
-        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(253,249,255));
-        auto font=SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
-        RECT rect{edge+22,top+side+3,width-edge,height-3};
-        DrawTextW(dc,label,-1,&rect,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-        SelectObject(dc,font);
+        code(dc,center);
     }
     static LRESULT CALLBACK input(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
         if (message==WM_NCCREATE) SetWindowLongPtrW(hwnd,GWLP_USERDATA,

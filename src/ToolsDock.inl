@@ -197,7 +197,8 @@ public:
     static bool captureHere(LevelEditorLayer* layer) {
         if (auto record=Recorder::from(layer)) {
             auto ok=record->capture();
-            Notification::create(record->status,ok?NotificationIcon::Success:NotificationIcon::Warning)->show();
+            auto message=ok && record->frames.size()==1?"Pose inicial guardada. Mueve el objeto y vuelve a capturar.":record->status;
+            Notification::create(message,ok?NotificationIcon::Success:NotificationIcon::Warning)->show();
             return true;
         }
         return false;

@@ -5,11 +5,14 @@
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/fmod/fmod.hpp>
 #include <windows.h>
+#include <windowsx.h>
+#include <commctrl.h>
 
 namespace picker::studio {
 class Transport final : public CCNode {
     EditorUI* m_ui=nullptr;
     bool m_locked=false,m_musicPaused=false,m_dragging=false;
+    HWND m_wheelWindow=nullptr;
     CCPoint m_drag {0,0},m_position {0,0};
     float m_zoom=1.f,m_musicTime=0,m_playbackTime=0;
     FMOD::Channel* m_channel=nullptr;
@@ -20,6 +23,26 @@ class Transport final : public CCNode {
     std::array<CCLayer*,3> m_layers {};
     std::array<View,3> m_before {};
     bool m_hasOriginal=false;
+    static constexpr UINT_PTR wheelId=0xA710C011;
+
+    static LRESULT CALLBACK wheelInput(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ref) {
+        auto& self=*reinterpret_cast<Transport*>(ref);
+        if (message==WM_MOUSEWHEEL && self.wheel(-float(GET_WHEEL_DELTA_WPARAM(w))/WHEEL_DELTA)) return 0;
+        if (message==WM_NCDESTROY) {
+            RemoveWindowSubclass(hwnd,wheelInput,id);
+            self.m_wheelWindow=nullptr;
+        }
+        return DefSubclassProc(hwnd,message,w,l);
+    }
+    void unbindWheel() {
+        if (m_wheelWindow) RemoveWindowSubclass(m_wheelWindow,wheelInput,wheelId);
+        m_wheelWindow=nullptr;
+    }
+    void bindWheel() {
+        auto window=GetForegroundWindow();
+        if (window && GetWindowThreadProcessId(window,nullptr)==GetCurrentThreadId() &&
+            SetWindowSubclass(window,wheelInput,wheelId,reinterpret_cast<DWORD_PTR>(this))) m_wheelWindow=window;
+    }
 
     static bool foreground() {
         DWORD pid=0;
@@ -74,7 +97,7 @@ public:
             node->setRotation(0.f);
         }
     }
-    void unlock() { forgetOffsets(); m_locked=false; m_dragging=false; }
+    void unlock() { unbindWheel();forgetOffsets();m_locked=false;m_dragging=false; }
     bool toggleCamera() {
         if (m_locked) {unlock();return false;}
         auto editor=layer();
@@ -85,7 +108,7 @@ public:
         m_zoom=std::clamp(std::abs(node->getScaleX()),.08f,6.f);
         auto pos=node->getParent()?node->getParent()->convertToNodeSpace({size.width/2,size.height/2}):CCPoint{size.width/2,size.height/2};
         m_position=CCPoint{pos.x-center.x*m_zoom,pos.y-center.y*m_zoom};
-        m_locked=true;paintCamera();
+        m_locked=true;bindWheel();paintCamera();
         return true;
     }
     void pointer(float delta) {
@@ -109,7 +132,7 @@ public:
         paintCamera();
     }
     bool wheel(float y) {
-        if (!m_locked || !testing() || !std::isfinite(y) || y==0.f) return false;
+        if (!m_locked || !testing() || !layer()->m_objectLayer || !std::isfinite(y) || y==0.f) return false;
         auto parent=layer()->m_objectLayer->getParent();
         auto mouse=geode::cocos::getMousePos();
         if (parent) mouse=parent->convertToNodeSpace(mouse);
@@ -162,6 +185,7 @@ public:
         // Parent game layers can already be tearing down here.
         m_hasOriginal=false;
         m_locked=false;
+        unbindWheel();
         resetMusic(true);
         CCNode::onExit();
     }

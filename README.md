@@ -1,6 +1,6 @@
-# Color Picker for Geometry Dash
+# Editor Tools for Geometry Dash
 
-Match any visible color. Pick a pixel in the game, or pick a visible pixel from another Windows app, and apply it to the base or detail of selected editor objects.
+Pick pixels, reduce decorative builds, animate with native keyframes, and preview your level with a camera you control. Editor Tools keeps the existing Color Picker palette and settings when you update.
 
 ## Download
 
@@ -13,8 +13,8 @@ Put the matching `.geode` file in `geode/mods` and restart the game. Install onl
 
 ## Use the eyedroppers
 
-1. Open **Color Picker** with **F7**, or use the eyedropper button in the editor. F7 also works from a game menu.
-2. Choose **Gotero del juego** to temporarily hide the panel and pick a pixel in Geometry Dash. Choose **Gotero de Windows** to pick a visible window, then click a color inside that window. Press **Space** to pick anywhere on the visible desktop, or **Esc** / right-click to cancel.
+1. Open **Editor Tools** with **F7** or the four-square button near the editor's utility controls, then choose **Color Picker**. F7 in a game menu opens the picker directly. Hover over the editor button to see your pinned tools; edit the pins in the main panel.
+2. Choose **Gotero del juego** to temporarily hide the panel and pick a pixel in Geometry Dash. Choose **Gotero de Windows** to pick a visible window, then click a color inside that window. Both eyedroppers show a magnified pixel grid and mark the exact pixel beneath the cursor. Press **Space** to pick anywhere on the visible desktop, or **Esc** / right-click to cancel. The magnifier can be turned off in the mod settings. Exclusive fullscreen can hide the Windows overlay; use windowed or borderless mode if that happens.
 3. The panel shows the sampled HEX and RGB. Select objects in the editor, choose **Base** or **Detalle**, and press **Aplicar**:
    - **Canal RGB** creates a new unused native color channel with the sampled RGB, and assigns it only to the chosen part of the selection.
    - **HSV** keeps each object's existing channel and fits the native HSV values to that channel's current color. It reports when the underlying color is approximate.
@@ -35,6 +35,20 @@ Select a structure and open **Optimizar**. Enter a reduction target and compare 
 
 The percentage is a goal, not a guarantee. **Reducir** replaces only verified merges in place and cannot increase the object count. GD must create the full replacement before removing any originals. **Crear copia** adds a separate copy on the right and intentionally increases the level total. Undo with **Ctrl+Z**; replacing originals may take two native undo steps.
 
-The strip and rectangle planner includes [Paimbnails' editor optimizer](https://github.com/FlozWerDev/Paimbnails/tree/8eafb63714a6b7d558b884a109c44b824554c189/src/features/editor-optimizer) by FlozWerDev under the [MIT license](resources/Paimbnails-MIT.txt). Only the geometry planner is included; the editor adapter and commit workflow belong to Color Picker.
+The strip and rectangle planner includes [Paimbnails' editor optimizer](https://github.com/FlozWerDev/Paimbnails/tree/8eafb63714a6b7d558b884a109c44b824554c189/src/features/editor-optimizer) by FlozWerDev under the [MIT license](resources/Paimbnails-MIT.txt). Only the geometry planner is included; the editor adapter and commit workflow belong to Editor Tools.
+
+## Animate and simulate
+
+1. Select the objects and press **F6** to capture the first pose. Move, rotate or scale them with the standard editor, then press F6 again. The recorded markers stay where you captured them. The record button next to Editor Tools also captures a pose once a take is open.
+2. Open **Keyframe Studio** to change segment durations, choose easing, preview, or close the path with a final segment back to its first pose.
+3. Choose **Crear triggers** to restore the actors to the initial pose and place native keyframes and a Keyframe Animation trigger in the level. The starting trigger must be crossed by the player or activated through native triggers. The animation itself does not require the mod. See the [Geometry Dash Editor Guide](https://www.robtopgames.com/files/GDEditor.pdf#page=92) for native trigger options.
+
+In **Physics Studio**, set gravity, launch velocity, bounce, friction, and a duration. The simulation treats the selection as a single rectangular body. It can bounce off the ground or static, axis-aligned solids and bake the motion into the same native triggers. It does not simulate rotation, slopes, movable colliders, or live physics in a published level.
+
+## Local objects and editor playback
+
+- In **Objetos locales**, import PNG or JPEG art up to 2048 × 2048 and 5 MB per image. Adjust its visual size separately from the native collision box, or use a decorative or audio-reactive preset. Custom images remain in your local mod data. They do not ship with a level, even though any native collision object you placed still does. Use local artwork on local copies of levels.
+- During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Pan with the middle mouse button or **Ctrl + arrow keys**, and scroll to zoom. Unlock to return to the player camera.
+- While previewing the song in the editor, click the pause button near the music control. Resume there without starting the song over.
 
 The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.

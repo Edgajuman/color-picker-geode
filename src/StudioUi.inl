@@ -109,7 +109,7 @@ class AnimationPanel final : public WorkspacePopup {
         recorder->status=out.error.empty()?fmt::format("{} triggers nativos creados en {} secuencia(s).",out.objects,out.tracks):out.error;
         refresh();
         if (out.error.empty()) {
-            auto text=recorder->status+" Deshaz los triggers y la transformacion con Ctrl+Z si lo necesitas.";
+            auto text=fmt::format("{} triggers creados. Ctrl+Z para deshacer.",out.objects);
             onClose(nullptr);
             Notification::create(text,NotificationIcon::Success,3.f)->show();
         }
